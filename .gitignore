@@ -1,0 +1,33 @@
+# Secrets — never commit
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Generated database (rebuilt from data/areas/*.json)
+data/*.db
+data/*.sqlite
+
+# Chainlit runtime files (keep .chainlit/config.toml, it is your UI config)
+.files/
+.chainlit/translations/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Eval outputs
+evals/results/

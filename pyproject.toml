@@ -1,0 +1,12 @@
+[project]
+name = "landed-uae"
+version = "0.1.0"
+description = "AI planner for people who move to the UAE on savings"
+requires-python = ">=3.11,<3.12"
+
+[tool.pytest.ini_options]
+# Lets tests do `from app.budget.engine import ...` without installing the package.
+pythonpath = ["."]
+testpaths = ["tests"]
+# Hide a deprecation warning that comes from inside Chainlit's dependencies, not our code.
+filterwarnings = ["ignore::DeprecationWarning:traceloop.*"]

@@ -1,0 +1,210 @@
+# Design Doc: Landed UAE
+
+**Status:** Draft v0.3 · **Owner:** Devesh Ravichandran · **Last updated:** 8 Dec 2026
+
+Edit this file as you learn. Every decision has a reason; if the reason changes, update it.
+
+## 1. Problem
+
+People who move to the UAE to look for work often arrive on a visit visa, living off savings with no income. They have to decide fast: where to live, what to spend, and how long the money will last. Today the answers are spread across Dubizzle, Google Maps, Facebook groups and guesswork.
+
+**One-line pitch:** "Tell it your savings, your visa dates and what matters to you. It tells you where to live, what you can spend, and how many months you can last."
+
+## 2. Target user
+
+**Primary:** a job seeker who has just arrived in Dubai on a visit visa (60–90 days), with savings of AED 8,000–30,000 and no income.
+
+**Example persona:** Devesh, 22, AI graduate from India. AED 17,000 in savings, a 2-month visa, wants to be near the metro, eats out, needs to last 4 months.
+
+## 3. Goals and non-goals (MVP)
+
+### Must have
+
+1. **Budget runway:** savings + monthly costs -> how many months the money lasts, with a monthly breakdown and a **daily spending number** (e.g. "you can spend AED 45 a day on food and transport").
+2. **Area comparison:** 6–8 Dubai areas (Karama, Al Nahda, Al Qusais, Al Barsha, Deira, Bur Dubai, Discovery Gardens, International City) with typical costs by room type, and commute times to job hubs (e.g. Internet City, DIFC).
+3. **Accommodation search links:** pre-filtered links to listing sites for the chosen area, budget and room type. Bed space and shared room results carry a one-line warning: "Make sure the place is licensed for shared housing."
+4. **Nearby food:** restaurants and cafes near the chosen area in two groups — **budget-friendly** (fits the daily food budget) and **treat yourself** (a bit above it) — plus supermarkets, nearest metro station and bus stop, all with Google Maps links.
+5. **A chat agent** that understands plain requests, asks for missing details, and explains the plan in simple language.
+
+**User preferences captured:** savings, months to stay, room type (bed space, shared room, studio), transport (metro/bus or cabs), how often they eat out.
+
+### Should have (if time allows)
+
+- "What if" questions: "What if I cook breakfast?", "What if I move to Al Nahda?"
+
+### Not in the MVP (on purpose)
+
+- Scraping listing websites (against their terms; we link to their search pages instead).
+- Partitions, in any form. Dubai's 2026 shared housing rules make unpermitted partitions and shared housing illegal, with fines for tenants and landlords.
+- Our own maps. We give Google Maps links that open in the user's map app.
+- Payments, user accounts, a mobile app.
+
+## 4. How it works (user flow)
+
+1. User says: "I have AED 17,000, my visa ends 20 Jan, I want to stay 3 months near a metro, I eat out a lot."
+2. The agent extracts a structured profile (budget, dates, preferences).
+3. The agent calls the budget engine for each candidate area, giving the runway per area.
+4. The agent picks the best 2–3 areas and calls places search (OpenStreetMap) for food and supermarkets.
+5. The agent builds listing links and directions links.
+6. The agent replies with a plan: area choice, monthly breakdown, runway, links, and money-saving tips.
+
+## 5. Architecture
+
+**Key design rule: the LLM never does the maths.** All money calculations happen in the budget engine (plain Python, unit-tested). The LLM only understands the request, calls tools and explains results. This stops hallucinated numbers.
+
+**One agent, five tools — a mostly fixed workflow.** The main path is fixed: understand the message -> calculate -> find places -> build links -> explain. The LLM makes decisions only where flexibility is needed: understanding the message, asking for missing details, choosing what to try when nothing fits the budget (e.g. a cheaper room type or another area), and handling follow-up questions. Fixed steps are reliable and testable; agent steps make it feel like a conversation, not a form.
+
+```
+            ┌────────────────────┐
+  User ──►  │ Chainlit UI (chat) │
+            └─────────┬──────────┘
+                      │ HTTP (JSON)
+            ┌─────────▼──────────┐
+            │  FastAPI backend   │
+            └─────────┬──────────┘
+                      │
+            ┌─────────▼──────────┐      ┌───────────────────────┐
+            │  LangGraph agent   │─────►│ LLM (Gemini API;      │
+            │     (planner)      │◄─────│ Ollama for local dev) │
+            └──┬──────┬──────┬───┘      └───────────────────────┘
+               │      │      │  tools
+     ┌─────────▼┐ ┌───▼─────┐ ┌▼───────────────────┐
+     │ Budget   │ │ Area    │ │ Places + links     │
+     │ engine   │ │ data    │ │ (OpenStreetMap,    │
+     │ (pure    │ │ (SQLite │ │ Maps URLs, listing │
+     │ Python)  │ │ + JSON) │ │ search URLs)       │
+     └──────────┘ └─────────┘ └────────────────────┘
+```
+
+## 6. Tech stack and why
+
+| Part | Choice | Why | Rejected alternative (and why) |
+|---|---|---|---|
+| Language | Python 3.11 | I know it; best AI ecosystem | — |
+| Agent | LangGraph | Stateful, explicit tool-calling graph; in demand for AI roles; I want to learn it | Plain LangChain agent (less control over steps); CrewAI (multi-agent is overkill here) |
+| LLM | Gemini API (free tier), swappable | Reliable tool calling; free to start; I've used it before | Local Llama 3 only (weaker tool calling, slow on my laptop); kept Ollama for offline dev |
+| Backend | FastAPI | Standard for Python APIs; async; auto docs; on my learning list | Flask (older style, less typing support) |
+| Frontend | Chainlit | Pure Python; built for LLM chat apps; shows agent steps live; more polished than Streamlit; free | Streamlit (used in all my past projects; wanted something more production-like); React (would need to learn it first; possible v2 on the same FastAPI backend) |
+| Data | SQLite + JSON seed files, Pydantic models | Small, hand-curated dataset; zero setup; easy to version in Git | Postgres (overkill for 8 areas) |
+| Places | OpenStreetMap (Overpass API) | Free, no API key or billing card; keeps the project at AED 0 | Google Places (better data but needs a billing account); scraping (against terms) |
+| Directions | Google Maps URLs | Free; opens the user's map app | Directions API (costs money, not needed) |
+| Listings | Pre-filtered search URLs to listing sites | Legal and always up to date | Scraping (against terms) |
+| Testing | pytest | Standard; budget engine must be 100% correct | — |
+| Tracing | LangSmith (free dev tier) | See every agent step; debug tool calls | Print statements |
+| Deploy | Docker + Render (or AWS App Runner) | One container; free or cheap tier; I have AWS experience | Kubernetes (overkill) |
+
+## 7. Data model (first version)
+
+```python
+class Area(BaseModel):
+    name: str                                # "Al Karama"
+    nearest_metro: str                       # "ADCB"
+    rent_monthly: dict[str, tuple[int, int]] # {"bed_space": (600, 900), "room": (1500, 2200), "studio": (3500, 4500)}
+    meal_cost: tuple[int, int]               # typical cheap meal, AED
+    grocery_level: str                       # "low" | "medium" | "high"
+    commute_min: dict[str, int]              # {"Internet City": 30, "DIFC": 15}
+    notes: str
+    sources: list[str]                       # where each number came from + date checked
+
+
+class UserProfile(BaseModel):
+    savings_aed: int
+    visa_end: date | None
+    months_wanted: int | None
+    room_type: str | None                    # "bed_space" | "shared_room" | "studio"
+    transport: str = "public"                # "public" (metro/bus) | "cab"
+    near_metro: bool = True
+    eats_out_meals_per_day: int = 2
+
+
+class Place(BaseModel):                      # hand-picked, per area
+    name: str
+    area: str
+    kind: str                                # "restaurant" | "cafe" | "supermarket"
+    typical_meal_aed: int | None             # None for supermarkets
+    lat: float
+    lon: float
+    source: str                              # where the price came from + date checked
+
+
+class Plan(BaseModel):
+    area: str
+    monthly_breakdown: dict[str, int]  # rent, food, transport, mobile, misc
+    runway_months: float
+    daily_budget_aed: int              # food + transport per day
+    one_time_costs: dict[str, int]     # deposit, setup
+    listing_links: list[str]
+    places: list[dict]
+    tips: list[str]
+```
+
+**Data rule:** every number in the area data has a source and a "last checked" date. Wrong numbers would make the whole app useless.
+
+**Food prices:** OpenStreetMap shows where places are, but not their prices. So each area gets a small hand-picked list of 5–10 food places with a typical meal price (checked in person or from menus, with the date). OpenStreetMap is used for locations of supermarkets, metro stations and bus stops.
+
+## 8. Evaluation (how I'll know it works)
+
+1. **Budget engine:** unit tests with hand-calculated answers (must be 100% correct).
+2. **Agent test set:** 20 realistic personas (different budgets, visas, preferences). For each, check that:
+   - the right tools were called,
+   - numbers in the reply match the budget engine exactly,
+   - recommendations respect the budget and preferences,
+   - no illegal room types are suggested.
+3. **Real users:** 10–15 newcomers in Karama try it; ask "Was this useful? What was wrong or missing?"
+4. **Metric to report:** for example, "Plans matched hand-calculated budgets in 20/20 test cases; 12 of 15 real users said they'd use it."
+
+## 9. Milestones (about 3 weeks, 2–3 hours a day)
+
+### Week 1: foundations
+
+- [ ] Create GitHub repo, folder structure, README, this DESIGN.md
+- [ ] Build the budget engine + pytest tests
+- [ ] Collect area data for 8 areas (with sources) into JSON, load into SQLite
+
+### Week 2: the agent
+
+- [ ] LangGraph agent with tools: `calculate_runway`, `get_area`, `compare_areas`, `search_places`, `build_listing_links`
+- [ ] FastAPI endpoint `/plan` and `/chat`
+- [ ] Chainlit chat UI
+
+### Week 3: quality and launch
+
+- [ ] 20-persona evaluation script; fix failures
+- [ ] Docker + deploy; live link
+- [ ] README with architecture diagram, demo GIF, results
+- [ ] Test with real newcomers; write up findings
+- [ ] LinkedIn post about the build
+
+## 10. Risks
+
+| Risk | Mitigation |
+|---|---|
+| Cost data goes out of date | Source + date on every number; refresh monthly |
+| LLM invents numbers | All maths in the budget engine; the evaluation checks the numbers match |
+| Free-tier rate limits (LLM, hosting) | Cache results; keep usage low; Ollama for local testing |
+| Scope creep | Stick to the MVP list above; new ideas go to a "Later" list |
+
+## 11. Decision log
+
+Record each important decision here as you go (date, decision, why).
+
+- **2026-11-27:** The LLM does no maths; a deterministic budget engine does. *Reason:* money numbers must be exact.
+- **2026-11-27:** No scraping of listing sites; generate search links instead. *Reason:* legal and always current.
+- **2026-11-27:** Chainlit instead of Streamlit for the UI. *Reason:* Python-only, built for agent chat, more polished, and different from my past projects.
+- **2026-11-27:** Keep FastAPI as a separate backend. *Reason:* a React frontend can be added later without rewriting the logic.
+- **2026-11-27:** OpenStreetMap instead of Google Places. *Reason:* free with no billing card; the whole project costs AED 0.
+- **2026-12-08:** One agent with five tools, not multi-agent. *Reason:* the steps depend on each other; more agents would mean more LLM calls, slower replies, faster free-tier limits and more places to break.
+- **2026-12-08:** Mostly fixed workflow, with the LLM deciding only where flexibility is needed. *Reason:* fixed steps are reliable and testable; the agent adds plain-language input, follow-up questions and recovery when nothing fits.
+- **2026-12-08:** No partitions; licensed-housing warning on bed space and shared room results. *Reason:* Dubai's 2026 shared housing rules; users can be fined too.
+- **2026-12-08:** Hand-picked food places with sourced prices. *Reason:* OpenStreetMap has no price data.
+- **2026-12-08:** Job seekers first; visa deadline, flight-home reserve and tourists moved to Later. *Reason:* keep the MVP focused.
+
+## 12. Later ideas (not now)
+
+- Visa deadline awareness ("your visa ends in 41 days; renewal costs about AED X")
+- Flight-home reserve (money kept aside for the ticket home)
+- Tourists and short stays
+- Arabic language support
+- Abu Dhabi and Sharjah areas
+- Shared plans for roommates
+- Partnerships with legal co-living operators

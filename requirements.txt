@@ -1,0 +1,26 @@
+# Runtime dependencies. Versions pinned so builds are repeatable.
+# To upgrade: change a version, reinstall, run pytest.
+
+# API
+fastapi==0.165.0
+uvicorn[standard]==0.55.0
+pydantic==2.14.4
+pydantic-settings==2.16.3
+httpx==0.29.0
+
+# Agent + LLM
+langgraph==1.2.24
+langchain-core==1.8.5
+langchain-google-genai==4.5.3
+langchain-ollama==1.2.0
+langsmith==0.16.3
+
+# UI
+chainlit==2.12.0
+
+# Pinned because Chainlit pulls these in, and newer versions break each other
+# (Dec 2026: opentelemetry-sdk 1.46 removed something traceloop-sdk 0.64 needs).
+# Remove these pins once a newer Chainlit works without them.
+traceloop-sdk==0.63.1
+opentelemetry-api==1.45.3
+opentelemetry-sdk==1.45.3
