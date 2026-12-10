@@ -1,6 +1,6 @@
 # Design Doc: Landed UAE
 
-**Status:** Draft v0.3 · **Owner:** Devesh Ravichandran · **Last updated:** 8 Dec 2026
+**Status:** Draft v0.3 · **Owner:** Devesh Ravichandran · **Last updated:** 10 Dec 2026
 
 Edit this file as you learn. Every decision has a reason; if the reason changes, update it.
 
@@ -22,11 +22,11 @@ People who move to the UAE to look for work often arrive on a visit visa, living
 
 1. **Budget runway:** savings + monthly costs -> how many months the money lasts, with a monthly breakdown and a **daily spending number** (e.g. "you can spend AED 45 a day on food and transport").
 2. **Area comparison:** 6–8 Dubai areas (Karama, Al Nahda, Al Qusais, Al Barsha, Deira, Bur Dubai, Discovery Gardens, International City) with typical costs by room type, and commute times to job hubs (e.g. Internet City, DIFC).
-3. **Accommodation search links:** pre-filtered links to listing sites for the chosen area, budget and room type. Bed space and shared room results carry a one-line warning: "Make sure the place is licensed for shared housing."
+3. **Accommodation search links:** pre-filtered links to listing sites for the chosen area, budget and room type. Room types: bed space, shared room, **partition** and studio. Partitions are suggested like any other option; the user decides. Partition, bed space and shared room results always carry a short permit checklist: "Ask the landlord for the Dubai Municipality permit for shared housing. If they can't show one, the place may be unpermitted, and tenants can be evicted or fined." (The app links to listing sites and can't check a specific listing's permit itself.)
 4. **Nearby food:** restaurants and cafes near the chosen area in two groups — **budget-friendly** (fits the daily food budget) and **treat yourself** (a bit above it) — plus supermarkets, nearest metro station and bus stop, all with Google Maps links.
 5. **A chat agent** that understands plain requests, asks for missing details, and explains the plan in simple language.
 
-**User preferences captured:** savings, months to stay, room type (bed space, shared room, studio), transport (metro/bus or cabs), how often they eat out.
+**User preferences captured:** savings, months to stay, room type (bed space, shared room, partition, studio), transport (metro/bus or cabs), how often they eat out. **No guessing:** if the user doesn't specify `transport` or `eats_out_meals_per_day` (`None`), the plan shows the runway for each option (0, 1, 2 or 3 meals out; public transport or cab) so the user can choose.
 
 ### Should have (if time allows)
 
@@ -35,7 +35,7 @@ People who move to the UAE to look for work often arrive on a visit visa, living
 ### Not in the MVP (on purpose)
 
 - Scraping listing websites (against their terms; we link to their search pages instead).
-- Partitions, in any form. Dubai's 2026 shared housing rules make unpermitted partitions and shared housing illegal, with fines for tenants and landlords.
+- Checking whether a specific listing has a permit (we only link to listing sites).
 - Our own maps. We give Google Maps links that open in the user's map app.
 - Payments, user accounts, a mobile app.
 
@@ -109,12 +109,12 @@ class Area(BaseModel):
 
 class UserProfile(BaseModel):
     savings_aed: int
-    visa_end: date | None
-    months_wanted: int | None
-    room_type: str | None                    # "bed_space" | "shared_room" | "studio"
-    transport: str = "public"                # "public" (metro/bus) | "cab"
+    visa_end: date | None = None
+    months_wanted: int | None = None
+    room_type: str | None = None             # "bed_space" | "shared_room" | "partition" | "studio"
+    transport: str | None = None             # "public" (metro/bus) | "cab"; None -> show both
     near_metro: bool = True
-    eats_out_meals_per_day: int = 2
+    eats_out_meals_per_day: int | None = None  # 0–3 when given; None -> show all options
 
 
 class Place(BaseModel):                      # hand-picked, per area
@@ -127,14 +127,24 @@ class Place(BaseModel):                      # hand-picked, per area
     source: str                              # where the price came from + date checked
 
 
+class RunwayOption(BaseModel):
+    eats_out_meals_per_day: int              # 0–3
+    transport: str                           # "public" | "cab"
+    runway_min_months: float
+    runway_max_months: float
+
+
 class Plan(BaseModel):
     area: str
-    monthly_breakdown: dict[str, int]  # rent, food, transport, mobile, misc
-    runway_months: float
-    daily_budget_aed: int              # food + transport per day
-    one_time_costs: dict[str, int]     # deposit, setup
+    room_type: str                                 # "bed_space" | "shared_room" | "partition" | "studio"
+    monthly_breakdown: dict[str, tuple[int, int]]  # fixed keys: rent, food, transport, mobile, misc as (low, high)
+    runway_min_months: float                       # worst case (highest costs)
+    runway_max_months: float                       # best case (lowest costs)
+    runway_options: list[RunwayOption]             # populated when food or transport is None
+    daily_budget_aed: int                          # safe estimate (food + transport/day, using highest rent)
+    one_time_costs: dict[str, int]                 # deposit, setup
     listing_links: list[str]
-    places: list[dict]
+    places: list[Place]
     tips: list[str]
 ```
 
@@ -149,7 +159,7 @@ class Plan(BaseModel):
    - the right tools were called,
    - numbers in the reply match the budget engine exactly,
    - recommendations respect the budget and preferences,
-   - no illegal room types are suggested.
+   - every partition, bed space and shared room suggestion includes the permit checklist.
 3. **Real users:** 10–15 newcomers in Karama try it; ask "Was this useful? What was wrong or missing?"
 4. **Metric to report:** for example, "Plans matched hand-calculated budgets in 20/20 test cases; 12 of 15 real users said they'd use it."
 
@@ -195,7 +205,10 @@ Record each important decision here as you go (date, decision, why).
 - **2026-11-27:** OpenStreetMap instead of Google Places. *Reason:* free with no billing card; the whole project costs AED 0.
 - **2026-12-08:** One agent with five tools, not multi-agent. *Reason:* the steps depend on each other; more agents would mean more LLM calls, slower replies, faster free-tier limits and more places to break.
 - **2026-12-08:** Mostly fixed workflow, with the LLM deciding only where flexibility is needed. *Reason:* fixed steps are reliable and testable; the agent adds plain-language input, follow-up questions and recovery when nothing fits.
-- **2026-12-08:** No partitions; licensed-housing warning on bed space and shared room results. *Reason:* Dubai's 2026 shared housing rules; users can be fined too.
+- **2026-12-10:** Partitions are included as a room type, with a permit checklist on every partition, bed space and shared room suggestion. *Reason:* many newcomers live in partitions, and Dubai's rules ban only unpermitted ones; the app gives the real options and the risks, and the user decides. (Replaces the 2026-12-08 decision to exclude partitions.)
+- **2026-12-10:** `transport` and `eats_out_meals_per_day` default to `None` instead of guessing. When left as `None`, the plan shows the runway for each option (0, 1, 2 or 3 meals out; public transport or cab). *Reason:* don't guess how people eat or travel; show the trade-offs clearly and let the user choose.
+- **2026-12-10:** `Plan` uses ranges for both `monthly_breakdown` (`(low, high)`) and runway (`runway_min_months`, `runway_max_months`). *Reason:* area rents and meal costs are ranges, so the monthly breakdown and runway stay consistent and honest.
+- **2026-12-10:** `daily_budget_aed` stays a single number calculated using the highest rent. *Reason:* one daily spending limit is easy to follow, and basing it on the highest rent makes it a safe, conservative estimate.
 - **2026-12-08:** Hand-picked food places with sourced prices. *Reason:* OpenStreetMap has no price data.
 - **2026-12-08:** Job seekers first; visa deadline, flight-home reserve and tourists moved to Later. *Reason:* keep the MVP focused.
 

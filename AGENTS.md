@@ -42,7 +42,9 @@ Don't add a new package without asking me and explaining why.
    Never invent prices, rents or fares. If you don't know a number, leave it
    empty and tell me to look it up.
 4. **No scraping** listing sites. Generate links to their search pages instead.
-5. **No illegal room types** (e.g. partitions) in data or recommendations.
+5. **Permit checklist on shared housing.** Partition, bed space and shared room
+   suggestions always include the permit checklist from DESIGN.md. Never present
+   a listing as permitted; the app can't check that.
 6. **AED 0 to run:** free tiers and open data only. No paid APIs.
 7. **No secrets in Git.** Keys live in `.env`. Never print or commit them.
 8. **Don't run `git commit` or `git push`** unless I ask.

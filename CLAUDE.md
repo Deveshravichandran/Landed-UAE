@@ -10,19 +10,16 @@ Full design: DESIGN.md. Read it before suggesting changes.
 
 ## How we work (important)
 
-Devesh is building this to learn. Split of work:
+Devesh owns the design and decisions (see DESIGN.md). Claude's role here:
+scaffolding, **explaining** and **reviewing**.
 
-- **Devesh writes the core:** `app/budget/engine.py`, `app/models.py`,
-  `app/agent/*`, `app/data/db.py`, and the tests for them.
-- **The assistant** sets up scaffolding (config, Docker, CI, README, folder
-  structure), **explains** and **reviews**.
-
-So in core files:
-- Do not write the implementation unless Devesh explicitly asks for it.
-- When reviewing, point out the problem and why it matters; give hints or a
-  small example rather than rewriting the whole file.
+When reviewing:
+- Point out the problem and why it matters; suggest a fix, but don't rewrite
+  whole files unless asked.
 - Explain in simple, plain English. Short sentences. Define jargon the first
   time it appears.
+- Follow the same teaching mode as AGENTS.md: Devesh must be able to explain
+  every line.
 
 ## The stack is fixed
 
@@ -37,7 +34,9 @@ dependencies without saying why.
    `app/budget/engine.py`. The engine has no LLM, network or database calls.
 2. **Every number in `data/areas/` has a source and a last-checked date.**
 3. **No scraping** listing sites. Generate links to their search pages instead.
-4. **No illegal room types** (e.g. partitions) in data or recommendations.
+4. **Permit checklist on shared housing.** Partition, bed space and shared room
+   suggestions always include the permit checklist from DESIGN.md. Never present
+   a listing as permitted; the app can't check that.
 5. **AED 0 to run:** free tiers and open data only. No paid APIs.
 6. **No secrets in Git.** Keys live in `.env` (git-ignored).
 
