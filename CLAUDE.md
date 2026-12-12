@@ -24,7 +24,7 @@ When reviewing:
 ## The stack is fixed
 
 Python 3.11, FastAPI, LangGraph, Gemini free tier (Ollama for local dev),
-Chainlit, SQLite + JSON, OpenStreetMap Overpass, Google Maps URLs, pytest,
+Chainlit, SQLite + JSON, OpenStreetMap Overpass, 2GIS + Google Maps links, pytest,
 LangSmith, Docker + Render. Don't suggest swapping any of these. Don't add new
 dependencies without saying why.
 

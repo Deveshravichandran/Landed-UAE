@@ -1,6 +1,6 @@
 # Design Doc: Landed UAE
 
-**Status:** Draft v0.3 · **Owner:** Devesh Ravichandran · **Last updated:** 10 Dec 2026
+**Status:** Draft v0.3 · **Owner:** Devesh Ravichandran · **Last updated:** 12 Dec 2026
 
 Edit this file as you learn. Every decision has a reason; if the reason changes, update it.
 
@@ -23,7 +23,7 @@ People who move to the UAE to look for work often arrive on a visit visa, living
 1. **Budget runway:** savings + monthly costs -> how many months the money lasts, with a monthly breakdown and a **daily spending number** (e.g. "you can spend AED 45 a day on food and transport").
 2. **Area comparison:** 6–8 Dubai areas (Karama, Al Nahda, Al Qusais, Al Barsha, Deira, Bur Dubai, Discovery Gardens, International City) with typical costs by room type, and commute times to job hubs (e.g. Internet City, DIFC).
 3. **Accommodation search links:** pre-filtered links to listing sites for the chosen area, budget and room type. Room types: bed space, shared room, **partition** and studio. Partitions are suggested like any other option; the user decides. Partition, bed space and shared room results always carry a short permit checklist: "Ask the landlord for the Dubai Municipality permit for shared housing. If they can't show one, the place may be unpermitted, and tenants can be evicted or fined." (The app links to listing sites and can't check a specific listing's permit itself.)
-4. **Nearby food:** restaurants and cafes near the chosen area in two groups — **budget-friendly** (fits the daily food budget) and **treat yourself** (a bit above it) — plus supermarkets, nearest metro station and bus stop, all with Google Maps links.
+4. **Nearby food:** restaurants and cafes near the chosen area in two groups — **budget-friendly** (fits the daily food budget) and **treat yourself** (a bit above it) — plus supermarkets, nearest metro station and bus stop. Each place gets two links: **"Walk there (2GIS)"** first, because most users walk and 2GIS walking routes use pedestrian crossings, and **"Open in Google Maps"** as a backup. Plans include a safety line: "Cross only at marked crossings. Jaywalking fines start at AED 400." Places can carry short **local notes** (e.g. "fish priced as per size; ask first").
 5. **A chat agent** that understands plain requests, asks for missing details, and explains the plan in simple language.
 
 **User preferences captured:** savings, months to stay, room type (bed space, shared room, partition, studio), transport (metro/bus or cabs), how often they eat out. **No guessing:** if the user doesn't specify `transport` or `eats_out_meals_per_day` (`None`), the plan shows the runway for each option (0, 1, 2 or 3 meals out; public transport or cab) so the user can choose.
@@ -36,7 +36,7 @@ People who move to the UAE to look for work often arrive on a visit visa, living
 
 - Scraping listing websites (against their terms; we link to their search pages instead).
 - Checking whether a specific listing has a permit (we only link to listing sites).
-- Our own maps. We give Google Maps links that open in the user's map app.
+- Our own maps or routing. We give 2GIS and Google Maps links that open in the user's map app.
 - Payments, user accounts, a mobile app.
 
 ## 4. How it works (user flow)
@@ -71,8 +71,8 @@ People who move to the UAE to look for work often arrive on a visit visa, living
      ┌─────────▼┐ ┌───▼─────┐ ┌▼───────────────────┐
      │ Budget   │ │ Area    │ │ Places + links     │
      │ engine   │ │ data    │ │ (OpenStreetMap,    │
-     │ (pure    │ │ (SQLite │ │ Maps URLs, listing │
-     │ Python)  │ │ + JSON) │ │ search URLs)       │
+     │ (pure    │ │ (SQLite │ │ 2GIS/Maps links,   │
+     │ Python)  │ │ + JSON) │ │ listing URLs)      │
      └──────────┘ └─────────┘ └────────────────────┘
 ```
 
@@ -87,7 +87,7 @@ People who move to the UAE to look for work often arrive on a visit visa, living
 | Frontend | Chainlit | Pure Python; built for LLM chat apps; shows agent steps live; more polished than Streamlit; free | Streamlit (used in all my past projects; wanted something more production-like); React (would need to learn it first; possible v2 on the same FastAPI backend) |
 | Data | SQLite + JSON seed files, Pydantic models | Small, hand-curated dataset; zero setup; easy to version in Git | Postgres (overkill for 8 areas) |
 | Places | OpenStreetMap (Overpass API) | Free, no API key or billing card; keeps the project at AED 0 | Google Places (better data but needs a billing account); scraping (against terms) |
-| Directions | Google Maps URLs | Free; opens the user's map app | Directions API (costs money, not needed) |
+| Directions | 2GIS links (walking, main) + Google Maps URLs (backup) | Free, no API key. 2GIS walking routes follow pedestrian crossings, which matters because jaywalking in the UAE carries fines from AED 400 and much more after an accident. Google Maps as a backup because everyone has it. | Google Maps only (ignores crossings for walkers); 2GIS Routing API or Google Directions API (need keys or cost money; links are enough) |
 | Listings | Pre-filtered search URLs to listing sites | Legal and always up to date | Scraping (against terms) |
 | Testing | pytest | Standard; budget engine must be 100% correct | — |
 | Tracing | LangSmith (free dev tier) | See every agent step; debug tool calls | Print statements |
@@ -121,10 +121,11 @@ class Place(BaseModel):                      # hand-picked, per area
     name: str
     area: str
     kind: str                                # "restaurant" | "cafe" | "supermarket"
-    typical_meal_aed: int | None             # None for supermarkets
+    typical_meal_aed: tuple[int, int] | None # (low, high) per person, e.g. (25, 50); None for supermarkets
     lat: float
     lon: float
-    source: str                              # where the price came from + date checked
+    source: str                              # where the price came from + date checked (bills beat menus)
+    notes: str | None = None                 # local tips, e.g. "menu excludes VAT", "fish priced as per size"
 
 
 class RunwayOption(BaseModel):
@@ -152,6 +153,8 @@ class Plan(BaseModel):
 
 **Food prices:** OpenStreetMap shows where places are, but not their prices. So each area gets a small hand-picked list of 5–10 food places with a typical meal price (checked in person or from menus, with the date). OpenStreetMap is used for locations of supermarkets, metro stations and bus stops.
 
+**Real prices beat menu prices:** record what was actually paid (a bill is the best source). Some menus show prices without the 5% VAT, and seafood can cost more than the menu says. So the budget engine adds **at least a 5% buffer** to menu-based food prices. First check: Shetty Lunch Home, Karama, bill of 2026-12-10 was 7% above menu prices.
+
 ## 8. Evaluation (how I'll know it works)
 
 1. **Budget engine:** unit tests with hand-calculated answers (must be 100% correct).
@@ -167,7 +170,8 @@ class Plan(BaseModel):
 
 ### Week 1: foundations
 
-- [ ] Create GitHub repo, folder structure, README, this DESIGN.md
+- [x] Create GitHub repo, folder structure, README, this DESIGN.md
+- [x] Pydantic models with validation + tests (`app/models.py`, `tests/test_models.py`)
 - [ ] Build the budget engine + pytest tests
 - [ ] Collect area data for 8 areas (with sources) into JSON, load into SQLite
 
@@ -193,6 +197,7 @@ class Plan(BaseModel):
 | LLM invents numbers | All maths in the budget engine; the evaluation checks the numbers match |
 | Free-tier rate limits (LLM, hosting) | Cache results; keep usage low; Ollama for local testing |
 | Scope creep | Stick to the MVP list above; new ideas go to a "Later" list |
+| 2GIS walking-link format not yet confirmed | In Week 2, build a walking route on 2gis.ae, copy its URL and copy that format; test that links open in walking mode |
 
 ## 11. Decision log
 
@@ -210,6 +215,10 @@ Record each important decision here as you go (date, decision, why).
 - **2026-12-10:** `Plan` uses ranges for both `monthly_breakdown` (`(low, high)`) and runway (`runway_min_months`, `runway_max_months`). *Reason:* area rents and meal costs are ranges, so the monthly breakdown and runway stay consistent and honest.
 - **2026-12-10:** `daily_budget_aed` stays a single number calculated using the highest rent. *Reason:* one daily spending limit is easy to follow, and basing it on the highest rent makes it a safe, conservative estimate.
 - **2026-12-08:** Hand-picked food places with sourced prices. *Reason:* OpenStreetMap has no price data.
+- **2026-12-10:** 2GIS is the main walking link; Google Maps is the backup. *Reason:* most users walk; Google Maps doesn't route walkers through crossings, and jaywalking in the UAE carries fines from AED 400, and jail plus AED 5,000–10,000 if it causes an accident. Links only, so it still costs AED 0.
+- **2026-12-10:** `Place.typical_meal_aed` becomes a `(low, high)` range. *Reason:* real menus give a range (AED 25–50 at Shetty Lunch Home), consistent with rents and runway.
+- **2026-12-10:** Food budgets use what people actually pay, with at least a 5% buffer on menu prices. *Reason:* some menus exclude VAT and seafood prices change; a real bill came to 7% above the menu.
+- **2026-12-10:** `Place` gets an optional `notes` field for local tips. *Reason:* facts only locals know (VAT not in menu prices, fish priced by size) help budgeting; taste notes are labelled as one visit.
 - **2026-12-08:** Job seekers first; visa deadline, flight-home reserve and tourists moved to Later. *Reason:* keep the MVP focused.
 
 ## 12. Later ideas (not now)
@@ -217,6 +226,7 @@ Record each important decision here as you go (date, decision, why).
 - Visa deadline awareness ("your visa ends in 41 days; renewal costs about AED X")
 - Flight-home reserve (money kept aside for the ticket home)
 - Tourists and short stays
+- Spending log (v2): users log daily spending and the runway updates. Needs user accounts.
 - Arabic language support
 - Abu Dhabi and Sharjah areas
 - Shared plans for roommates

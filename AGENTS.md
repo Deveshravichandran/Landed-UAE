@@ -20,15 +20,15 @@ Work in **teaching mode**:
    - why it is written this way (and one alternative you didn't choose)
    - any new concept (e.g. "Pydantic model", "async", "LangGraph node"):
      explain it the first time it appears, with a tiny example
-4. **Check I understood.** End each step with one short question for me to
-   answer, e.g. "What happens if savings is less than the deposit?"
+4. **No quiz questions.** Don't ask me to answer check questions; I review what
+   I learned at the end of each day instead. Keep explanations short.
 5. **Then stop and wait** for me before the next step.
 6. If I ask "why?", explain again more simply. Don't just repeat yourself.
 
 ## The stack is fixed — don't change it
 
 Python 3.11, FastAPI, LangGraph, Gemini free tier (Ollama for local dev),
-Chainlit, SQLite + JSON, OpenStreetMap Overpass, Google Maps URLs, pytest,
+Chainlit, SQLite + JSON, OpenStreetMap Overpass, 2GIS + Google Maps links, pytest,
 LangSmith, Docker + Render.
 Don't add a new package without asking me and explaining why.
 

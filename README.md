@@ -25,7 +25,7 @@ User ─► Chainlit UI ─► FastAPI ─► LangGraph agent ─► LLM (Gemini
 ## Stack
 
 Python 3.11 · FastAPI · LangGraph · Gemini (free tier) / Ollama · Chainlit ·
-SQLite + JSON · OpenStreetMap Overpass · Google Maps URLs · pytest · LangSmith ·
+SQLite + JSON · OpenStreetMap Overpass · 2GIS + Google Maps links · pytest · LangSmith ·
 Docker + Render
 
 ## Project layout
