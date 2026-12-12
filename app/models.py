@@ -79,10 +79,20 @@ class Place(BaseModel):
     name: str
     area: str
     kind: PlaceKind
-    typical_meal_aed: int | None = Field(default=None, ge=0)
+    typical_meal_aed: tuple[int, int] | None = None
     lat: float = Field(ge=22, le=27)
     lon: float = Field(ge=51, le=57)
     source: str = Field(min_length=1)
+    notes: str | None = None
+
+    @field_validator("typical_meal_aed")
+    @classmethod
+    def check_typical_meal_range(
+        cls, value: tuple[int, int] | None
+    ) -> tuple[int, int] | None:
+        if value is not None:
+            return _validate_range(value)
+        return value
 
     @model_validator(mode="after")
     def check_meal_price(self) -> Self:

@@ -33,7 +33,7 @@ def _sample_place_data(**overrides: Any) -> dict[str, Any]:
         "name": "Ravi Restaurant",
         "area": "Al Karama",
         "kind": "restaurant",
-        "typical_meal_aed": 25,
+        "typical_meal_aed": (25, 50),
         "lat": 25.242,
         "lon": 55.304,
         "source": "in person, Karama, 2026-12-10",
@@ -86,6 +86,22 @@ def test_restaurant_without_meal_price_fails() -> None:
 def test_supermarket_without_meal_price_passes() -> None:
     place = Place(**_sample_place_data(kind="supermarket", typical_meal_aed=None))
     assert place.typical_meal_aed is None
+
+
+def test_place_accepts_valid_meal_range() -> None:
+    place = Place(**_sample_place_data(typical_meal_aed=(25, 50)))
+    assert place.typical_meal_aed == (25, 50)
+    assert place.notes is None
+
+
+def test_place_rejects_backwards_meal_range() -> None:
+    with pytest.raises(ValidationError):
+        Place(**_sample_place_data(typical_meal_aed=(50, 25)))
+
+
+def test_place_accepts_optional_notes() -> None:
+    place = Place(**_sample_place_data(notes="menu excludes VAT"))
+    assert place.notes == "menu excludes VAT"
 
 
 def test_partition_is_allowed() -> None:
