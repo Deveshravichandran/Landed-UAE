@@ -1,4 +1,4 @@
-"""Pydantic models for Landed UAE: Area, UserProfile, Place, Plan."""
+"""Pydantic models for Landed UAE: Area, UserProfile, Place, CostAssumptions, Plan."""
 
 from datetime import date
 from typing import Literal, Self
@@ -14,6 +14,7 @@ BreakdownKey = Literal["rent", "food", "transport", "mobile", "misc"]
 REQUIRED_BREAKDOWN_KEYS: frozenset[str] = frozenset(
     {"rent", "food", "transport", "mobile", "misc"}
 )
+REQUIRED_TRANSPORT_MODES: frozenset[str] = frozenset({"public", "cab"})
 
 
 def _validate_range(value: tuple[int, int]) -> tuple[int, int]:
@@ -101,6 +102,35 @@ class Place(BaseModel):
         return self
 
 
+class CostAssumptions(BaseModel):
+    """Non-rent cost inputs passed into the budget engine (never hardcoded)."""
+
+    transport_monthly: dict[TransportMode, tuple[int, int]]
+    mobile_monthly: tuple[int, int]
+    misc_monthly: tuple[int, int]
+    home_meal_cost: tuple[int, int]
+    eat_out_buffer: float = Field(default=0.05, ge=0.0)
+
+    @field_validator("transport_monthly")
+    @classmethod
+    def check_transport_monthly(
+        cls, value: dict[TransportMode, tuple[int, int]]
+    ) -> dict[TransportMode, tuple[int, int]]:
+        missing = REQUIRED_TRANSPORT_MODES - set(value.keys())
+        if missing:
+            raise ValueError(
+                f"transport_monthly is missing modes: {sorted(missing)}"
+            )
+        for cost_range in value.values():
+            _validate_range(cost_range)
+        return value
+
+    @field_validator("mobile_monthly", "misc_monthly", "home_meal_cost")
+    @classmethod
+    def check_cost_ranges(cls, value: tuple[int, int]) -> tuple[int, int]:
+        return _validate_range(value)
+
+
 class RunwayOption(BaseModel):
     """Runway range for one food + transport combination."""
 
@@ -128,7 +158,8 @@ class Plan(BaseModel):
     runway_min_months: float = Field(ge=0)
     runway_max_months: float = Field(ge=0)
     runway_options: list[RunwayOption] = Field(default_factory=list)
-    daily_budget_aed: int = Field(ge=0)
+    daily_budget_aed: int | None = Field(default=None, ge=0)
+    stay_affordable: bool | None = None
     one_time_costs: dict[str, int]
     listing_links: list[str]
     places: list[Place]

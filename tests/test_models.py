@@ -5,7 +5,14 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from app.models import Area, Place, Plan, RunwayOption, UserProfile
+from app.models import (
+    Area,
+    CostAssumptions,
+    Place,
+    Plan,
+    RunwayOption,
+    UserProfile,
+)
 
 
 def _sample_area_data(**overrides: Any) -> dict[str, Any]:
@@ -175,3 +182,49 @@ def test_plan_monthly_breakdown_requires_fixed_keys() -> None:
 def test_negative_commute_is_rejected() -> None:
     with pytest.raises(ValidationError):
         Area(**_sample_area_data(commute_min={"DIFC": -5}))
+
+
+def _sample_cost_assumptions_data(**overrides: Any) -> dict[str, Any]:
+    data: dict[str, Any] = {
+        "transport_monthly": {"public": (300, 400), "cab": (1200, 1800)},
+        "mobile_monthly": (100, 150),
+        "misc_monthly": (300, 500),
+        "home_meal_cost": (8, 12),
+    }
+    data.update(overrides)
+    return data
+
+
+def test_cost_assumptions_valid_and_default_buffer() -> None:
+    assumptions = CostAssumptions(**_sample_cost_assumptions_data())
+    assert assumptions.eat_out_buffer == 0.05
+
+
+def test_cost_assumptions_requires_both_transport_modes() -> None:
+    with pytest.raises(ValidationError):
+        CostAssumptions(
+            **_sample_cost_assumptions_data(
+                transport_monthly={"public": (300, 400)}
+            )
+        )
+
+
+def test_cost_assumptions_rejects_bad_ranges_and_negative_buffer() -> None:
+    with pytest.raises(ValidationError):
+        CostAssumptions(**_sample_cost_assumptions_data(mobile_monthly=(200, 100)))
+
+    with pytest.raises(ValidationError):
+        CostAssumptions(**_sample_cost_assumptions_data(eat_out_buffer=-0.05))
+
+
+def test_plan_allows_optional_daily_budget_and_stay_affordable() -> None:
+    plan = Plan(
+        **_sample_plan_data(daily_budget_aed=None, stay_affordable=None)
+    )
+    assert plan.daily_budget_aed is None
+    assert plan.stay_affordable is None
+
+    unaffordable = Plan(
+        **_sample_plan_data(daily_budget_aed=20, stay_affordable=False)
+    )
+    assert unaffordable.stay_affordable is False

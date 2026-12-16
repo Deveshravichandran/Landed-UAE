@@ -220,6 +220,9 @@ Record each important decision here as you go (date, decision, why).
 - **2026-12-10:** Food budgets use what people actually pay, with at least a 5% buffer on menu prices. *Reason:* some menus exclude VAT and seafood prices change; a real bill came to 7% above the menu.
 - **2026-12-10:** `Place` gets an optional `notes` field for local tips. *Reason:* facts only locals know (VAT not in menu prices, fish priced by size) help budgeting; taste notes are labelled as one visit.
 - **2026-12-08:** Job seekers first; visa deadline, flight-home reserve and tourists moved to Later. *Reason:* keep the MVP focused.
+- **2026-12-16:** Runway months are floored (rounded down) to 1 decimal place instead of standard rounding. *Reason:* never overstate how long savings will last (e.g. `2.26` shows `2.2`, not `2.3`).
+- **2026-12-16:** `Plan.daily_budget_aed` is optional (`None` when `months_wanted` is `None`), paired with `stay_affordable: bool | None`. *Reason:* without a target stay length, the agent should ask the user instead of guessing; when a target length is given, `stay_affordable` tells the agent whether even the cheapest food + transport fits.
+- **2026-12-16:** Non-rent prices (transport, mobile, misc, home cooking, eat-out buffer) are passed into the budget engine via a `CostAssumptions` model instead of being hardcoded. *Reason:* keeps sourced prices separated from calculation logic and makes unit tests simple and explicit.
 
 ## 12. Later ideas (not now)
 
