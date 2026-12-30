@@ -1,0 +1,22 @@
+[
+  {
+    "name": "Fake Biryani House",
+    "area": "Fake Alpha",
+    "kind": "restaurant",
+    "typical_meal_aed": [10, 20],
+    "lat": 25.0,
+    "lon": 55.0,
+    "source": "FAKE FIXTURE, 2026-01-01",
+    "notes": "Fake note: menu excludes VAT"
+  },
+  {
+    "name": "Fake Mart",
+    "area": "Fake Alpha",
+    "kind": "supermarket",
+    "typical_meal_aed": null,
+    "lat": 25.01,
+    "lon": 55.01,
+    "source": "FAKE FIXTURE, 2026-01-01",
+    "notes": null
+  }
+]

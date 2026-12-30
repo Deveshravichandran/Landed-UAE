@@ -33,6 +33,7 @@ class Area(BaseModel):
     name: str
     nearest_metro: str
     rent_monthly: dict[RoomType, tuple[int, int]]
+    deposit_aed: tuple[int, int] | None = None
     meal_cost: tuple[int, int]
     grocery_level: GroceryLevel
     commute_min: dict[str, int]
@@ -43,6 +44,15 @@ class Area(BaseModel):
     @classmethod
     def check_meal_cost(cls, value: tuple[int, int]) -> tuple[int, int]:
         return _validate_range(value)
+
+    @field_validator("deposit_aed")
+    @classmethod
+    def check_deposit_aed(
+        cls, value: tuple[int, int] | None
+    ) -> tuple[int, int] | None:
+        if value is not None:
+            return _validate_range(value)
+        return value
 
     @field_validator("rent_monthly")
     @classmethod
@@ -110,6 +120,7 @@ class CostAssumptions(BaseModel):
     misc_monthly: tuple[int, int]
     home_meal_cost: tuple[int, int]
     eat_out_buffer: float = Field(default=0.05, ge=0.0)
+    sources: list[str] = Field(default_factory=list)
 
     @field_validator("transport_monthly")
     @classmethod

@@ -1,0 +1,22 @@
+[
+  {
+    "name": "Shetty Lunch Home Restaurant LLC",
+    "area": "Karama",
+    "kind": "restaurant",
+    "typical_meal_aed": [25, 50],
+    "lat": 25.2471186,
+    "lon": 55.3031500,
+    "source": "Prices: Bill no. 12 + menu, in person, checked 2026-12-10; Coordinates: Google Maps, 2026-12-30",
+    "notes": "Golden Tower 2, Sheikh Hamdan Colony. Paid AED 42.53 for prawns ghee roast + 4 neer dosa + soft drink. Menu prices exclude 5% VAT; seafood cost more than the menu said; fish priced as per size."
+  },
+  {
+    "name": "VegMe Restaurant - Karama",
+    "area": "Karama",
+    "kind": "restaurant",
+    "typical_meal_aed": [6, 10],
+    "lat": 25.241437,
+    "lon": 55.302813,
+    "source": "Prices: Own knowledge, Karama, checked 2026-12-27; Name & coordinates: Google plus code 68R3+H4, 2026-12-30",
+    "notes": "49 35th St. Items from AED 1 to 10; a veg lunch meal is about AED 6. One of the cheapest places to eat."
+  }
+]

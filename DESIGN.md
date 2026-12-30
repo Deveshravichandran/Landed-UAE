@@ -223,6 +223,7 @@ Record each important decision here as you go (date, decision, why).
 - **2026-12-16:** Runway months are floored (rounded down) to 1 decimal place instead of standard rounding. *Reason:* never overstate how long savings will last (e.g. `2.26` shows `2.2`, not `2.3`).
 - **2026-12-16:** `Plan.daily_budget_aed` is optional (`None` when `months_wanted` is `None`), paired with `stay_affordable: bool | None`. *Reason:* without a target stay length, the agent should ask the user instead of guessing; when a target length is given, `stay_affordable` tells the agent whether even the cheapest food + transport fits.
 - **2026-12-16:** Non-rent prices (transport, mobile, misc, home cooking, eat-out buffer) are passed into the budget engine via a `CostAssumptions` model instead of being hardcoded. *Reason:* keeps sourced prices separated from calculation logic and makes unit tests simple and explicit.
+- **2026-12-30:** We don't model electricity. Bed spaces, partitions and shared rooms include bills; studios and 1 BHKs don't, and electricity varies too much with usage (especially AC). *Reason:* avoid guessing bills—don't suggest studios/1 BHKs by default, and when they come up, always note "electricity not included".
 
 ## 12. Later ideas (not now)
 

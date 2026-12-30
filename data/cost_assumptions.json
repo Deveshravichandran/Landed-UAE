@@ -1,0 +1,18 @@
+{
+  "transport_monthly": {
+    "public": [230, 350],
+    "cab": [780, 1200]
+  },
+  "mobile_monthly": [79, 119],
+  "misc_monthly": [100, 100],
+  "home_meal_cost": [5, 6],
+  "eat_out_buffer": 0.05,
+  "sources": [
+    "transport_monthly.public [230, 350]: Silver Nol 30-day travel pass (RTA prices, reported by Khaleej Times), https://www.rta.ae/wps/portal/rta/ae/public-transport/Nol-Fares, checked 2026-12-17. Low = 2 zones (AED 230), high = all zones (AED 350); 1 zone is AED 140. Needs a registered Silver card (check if visit visa holders can register one). Pay-as-you-go Silver fares: AED 3 (1 zone), 5 (2 zones), 7.50 (more zones).",
+    "transport_monthly.cab [780, 1200]: Dubai Taxi official fares; monthly figure is an estimate, https://www.dubaitaxi.ae/our-services/taxi, checked 2026-12-17. 2 short rides/day x 30 days = 60 rides (low: 60 x AED 13 app-booking minimum; high: 60 x AED 20 for a few km at AED 2.19/km + booking fees; street-hail min AED 12; Salik tolls add AED 4).",
+    "mobile_monthly [79, 119]: Giraffy UAE mobile plan comparison, Oct 2026 (Virgin Mobile prepaid), https://giraffy.com/uae/en/mobile/mobile-sims, checked 2026-12-17. 2 GB AED 79, 4 GB AED 119 incl. VAT (cheaper starter plans: 750 MB AED 35, 1.5 GB AED 50, likely too little data for maps and job apps).",
+    "misc_monthly [100, 100]: Own experience, Karama, checked 2026-12-27. Toiletries about AED 100/month at most; laundry is minimal (most accommodation has a washing machine, so only detergent). Low and high both set to max to stay safe; excludes extras such as haircuts.",
+    "home_meal_cost [5, 6]: Derived from resident interviews, Karama, checked 2026-12-27. Cooking all 3 meals at home costs about AED 500/month; 500 / (3 x 30) ≈ AED 5.6 per meal.",
+    "eat_out_buffer 0.05: At least 5% buffer on eat-out meal prices for 5% VAT and menu-vs-bill differences (Shetty Lunch Home bill of 2026-12-10 was 7% above menu), 2026-12-10."
+  ]
+}

@@ -18,6 +18,7 @@ htmlcov/
 # Generated database (rebuilt from data/areas/*.json)
 data/*.db
 data/*.sqlite
+data/*.tmp
 
 # Chainlit runtime files (keep .chainlit/config.toml, it is your UI config)
 .files/

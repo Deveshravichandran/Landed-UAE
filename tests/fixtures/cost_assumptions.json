@@ -1,0 +1,10 @@
+{
+  "transport_monthly": {
+    "public": [100, 200],
+    "cab": [500, 900]
+  },
+  "mobile_monthly": [50, 100],
+  "misc_monthly": [100, 200],
+  "home_meal_cost": [5, 10],
+  "eat_out_buffer": 0.05
+}

@@ -139,6 +139,12 @@ def test_backwards_ranges_are_rejected() -> None:
     with pytest.raises(ValidationError):
         Area(**_sample_area_data(rent_monthly={"partition": (1200, 900)}))
 
+    with pytest.raises(ValidationError):
+        Area(**_sample_area_data(deposit_aed=(500, 300)))
+
+    with pytest.raises(ValidationError):
+        Area(**_sample_area_data(deposit_aed=(-100, 300)))
+
     bad_breakdown = _sample_plan_data()["monthly_breakdown"]
     bad_breakdown["rent"] = (1200, 900)
     with pytest.raises(ValidationError):
@@ -146,6 +152,14 @@ def test_backwards_ranges_are_rejected() -> None:
 
     with pytest.raises(ValidationError):
         Plan(**_sample_plan_data(runway_min_months=6.0, runway_max_months=4.0))
+
+
+def test_area_deposit_is_optional_and_validated() -> None:
+    without_deposit = Area(**_sample_area_data())
+    with_deposit = Area(**_sample_area_data(deposit_aed=(300, 500)))
+
+    assert without_deposit.deposit_aed is None
+    assert with_deposit.deposit_aed == (300, 500)
 
 
 def test_eats_out_above_three_is_rejected() -> None:

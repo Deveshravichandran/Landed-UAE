@@ -1,0 +1,18 @@
+{
+  "name": "Fake Alpha",
+  "nearest_metro": "Fake Station A",
+  "rent_monthly": {
+    "bed_space": [100, 200],
+    "partition": [300, 400],
+    "shared_room": [500, 600]
+  },
+  "meal_cost": [10, 20],
+  "grocery_level": "low",
+  "commute_min": {
+    "Fake Hub": 20
+  },
+  "notes": "FAKE FIXTURE DATA — clearly made-up numbers for tests.",
+  "sources": [
+    "FAKE FIXTURE, 2026-01-01"
+  ]
+}

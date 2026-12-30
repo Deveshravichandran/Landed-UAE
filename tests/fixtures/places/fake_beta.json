@@ -1,0 +1,12 @@
+[
+  {
+    "name": "Fake Karak Cafe",
+    "area": "Fake Beta",
+    "kind": "cafe",
+    "typical_meal_aed": [5, 15],
+    "lat": 25.1,
+    "lon": 55.1,
+    "source": "FAKE FIXTURE, 2026-01-01",
+    "notes": null
+  }
+]
