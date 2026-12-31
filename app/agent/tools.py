@@ -13,9 +13,9 @@ from typing import Any, cast
 from langchain_core.tools import tool
 from pydantic import ValidationError
 
-from app.budget.engine import calculate_budget
+from app.budget.engine import calculate_budget, calculate_monthly_total
 from app.data import db
-from app.models import RoomType, UserProfile
+from app.models import Area, CostAssumptions, RoomType, UserProfile
 
 SHARED_HOUSING_ROOM_TYPES: frozenset[str] = frozenset(
     {"bed_space", "shared_room", "partition"}
@@ -30,6 +30,73 @@ PERMIT_CHECKLIST: str = (
 UNKNOWN_DEPOSIT_WARNING: str = (
     "Deposit unknown for this area; the runway may be a little optimistic."
 )
+
+
+def _build_profile(
+    savings_aed: int,
+    months_wanted: int | None,
+    room_type: RoomType | None,
+    transport: str | None,
+    eats_out_meals_per_day: int | None,
+) -> UserProfile:
+    """Build and validate a UserProfile from raw tool inputs."""
+    normalized_transport = (
+        transport.strip().lower() if transport is not None else None
+    )
+    return UserProfile.model_validate(
+        {
+            "savings_aed": savings_aed,
+            "months_wanted": months_wanted,
+            "room_type": room_type,
+            "transport": normalized_transport,
+            "eats_out_meals_per_day": eats_out_meals_per_day,
+        }
+    )
+
+
+def _plan_for_area(
+    area_obj: Area,
+    room_type: RoomType,
+    profile: UserProfile,
+    assumptions: CostAssumptions,
+) -> dict[str, Any]:
+    """Run the budget engine for one area and attach deposit/permit metadata.
+
+    Shared by calculate_runway and compare_areas so the deposit rule, warnings,
+    and permit checklist always stay in sync.
+    """
+    warnings: list[str] = []
+    if area_obj.deposit_aed is not None:
+        deposit_high = area_obj.deposit_aed[1]
+        one_time_costs = {"deposit": deposit_high}
+        deposit_note = (
+            f"Used the high end of {area_obj.name}'s deposit_aed "
+            f"(AED {deposit_high}) as a safe one-time deposit estimate."
+        )
+    else:
+        one_time_costs = {"deposit": 0}
+        deposit_note = (
+            f"No deposit_aed data for {area_obj.name}; used AED 0 as "
+            f"one-time deposit."
+        )
+        warnings.append(UNKNOWN_DEPOSIT_WARNING)
+
+    summary = calculate_budget(
+        area=area_obj,
+        room_type=room_type,
+        profile=profile,
+        one_time_costs=one_time_costs,
+        assumptions=assumptions,
+    )
+    monthly_total = calculate_monthly_total(summary.monthly_breakdown)
+
+    result: dict[str, Any] = summary.model_dump(mode="json")
+    result["monthly_total_aed"] = list(monthly_total)
+    result["deposit_note"] = deposit_note
+    result["warnings"] = warnings
+    if room_type in SHARED_HOUSING_ROOM_TYPES:
+        result["permit_checklist"] = PERMIT_CHECKLIST
+    return result
 
 
 @tool
@@ -83,11 +150,11 @@ def calculate_runway(
             all options (0, 1, 2, 3).
 
     Returns:
-        A plain JSON-ready dict with monthly_breakdown, runway_min_months,
-        runway_max_months, runway_options, daily_budget_aed, stay_affordable,
-        one_time_costs, deposit_note, warnings, and permit_checklist (for shared
-        housing). Returns an error dict if the area, room_type, or inputs are
-        invalid.
+        A plain JSON-ready dict with monthly_breakdown, monthly_total_aed,
+        runway_min_months, runway_max_months, runway_options, daily_budget_aed,
+        stay_affordable, one_time_costs, deposit_note, warnings, and
+        permit_checklist (for shared housing). Returns an error dict if the
+        area, room_type, or inputs are invalid.
     """
     area_obj = db.get_area(area.strip())
     if area_obj is None:
@@ -108,51 +175,16 @@ def calculate_runway(
         }
 
     valid_room_type = cast(RoomType, normalized_room_type)
-    normalized_transport = (
-        transport.strip().lower() if transport is not None else None
-    )
-
     try:
-        profile = UserProfile.model_validate(
-            {
-                "savings_aed": savings_aed,
-                "months_wanted": months_wanted,
-                "room_type": valid_room_type,
-                "transport": normalized_transport,
-                "eats_out_meals_per_day": eats_out_meals_per_day,
-            }
+        profile = _build_profile(
+            savings_aed=savings_aed,
+            months_wanted=months_wanted,
+            room_type=valid_room_type,
+            transport=transport,
+            eats_out_meals_per_day=eats_out_meals_per_day,
         )
     except ValidationError as exc:
         return {"error": f"Invalid input: {exc}"}
 
-    warnings: list[str] = []
-    if area_obj.deposit_aed is not None:
-        deposit_high = area_obj.deposit_aed[1]
-        one_time_costs = {"deposit": deposit_high}
-        deposit_note = (
-            f"Used the high end of {area_obj.name}'s deposit_aed "
-            f"(AED {deposit_high}) as a safe one-time deposit estimate."
-        )
-    else:
-        one_time_costs = {"deposit": 0}
-        deposit_note = (
-            f"No deposit_aed data for {area_obj.name}; used AED 0 as "
-            f"one-time deposit."
-        )
-        warnings.append(UNKNOWN_DEPOSIT_WARNING)
-
     assumptions = db.get_cost_assumptions()
-    summary = calculate_budget(
-        area=area_obj,
-        room_type=valid_room_type,
-        profile=profile,
-        one_time_costs=one_time_costs,
-        assumptions=assumptions,
-    )
-
-    result: dict[str, Any] = summary.model_dump(mode="json")
-    result["deposit_note"] = deposit_note
-    result["warnings"] = warnings
-    if valid_room_type in SHARED_HOUSING_ROOM_TYPES:
-        result["permit_checklist"] = PERMIT_CHECKLIST
-    return result
+    return _plan_for_area(area_obj, valid_room_type, profile, assumptions)
