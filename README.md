@@ -1,11 +1,13 @@
 # Landed UAE
 
+![tests](https://github.com/Deveshravichandran/Landed-UAE/actions/workflows/tests.yml/badge.svg)
+
 An AI planner for people who move to the UAE on savings, without an income yet.
 
-> Tell it your savings, your visa dates and what matters to you. It tells you where
+> Tell it your savings and what matters to you. It tells you where
 > to live, what you can spend, and how many months you can last.
 
-**Status:** in development (week 1 of 3). See [DESIGN.md](DESIGN.md) for the full design.
+**Status:** in development (week 2 of 5). See [DESIGN.md](DESIGN.md) for the full design.
 
 ## How it works
 
