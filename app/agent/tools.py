@@ -99,6 +99,19 @@ def _plan_for_area(
     return result
 
 
+def _lookup_commute(
+    commute_min: dict[str, int], work_hub: str | None
+) -> int | str | None:
+    """Return commute minutes for work_hub (case-insensitive), 'unknown', or None."""
+    if work_hub is None or not work_hub.strip():
+        return None
+    target = work_hub.strip().lower()
+    for hub, minutes in commute_min.items():
+        if hub.strip().lower() == target:
+            return minutes
+    return "unknown"
+
+
 @tool
 def get_area(name: str) -> dict[str, Any]:
     """Look up living costs, nearest metro, commute times, and notes for one Dubai area.
@@ -188,3 +201,111 @@ def calculate_runway(
 
     assumptions = db.get_cost_assumptions()
     return _plan_for_area(area_obj, valid_room_type, profile, assumptions)
+
+
+@tool
+def compare_areas(
+    room_type: str,
+    savings_aed: int,
+    months_wanted: int | None = None,
+    transport: str | None = None,
+    eats_out_meals_per_day: int | None = None,
+    work_hub: str | None = None,
+) -> dict[str, Any]:
+    """Compare all Dubai areas for a given room type and budget, ranked safest first.
+
+    Use this tool when the user wants to see which neighbourhoods stretch their
+    savings the furthest before picking one to inspect in detail with
+    calculate_runway. Areas are ranked by runway_min_months (highest first),
+    with ties broken by runway_max_months (highest first) and then area name.
+
+    Args:
+        room_type: One of 'bed_space', 'shared_room', 'partition', or 'studio'.
+        savings_aed: Total savings available in whole AED (must be >= 0).
+        months_wanted: Target stay length in months (>= 1), or None if not given.
+        transport: 'public' (metro/bus) or 'cab', or None to show both options.
+        eats_out_meals_per_day: 0 to 3 meals eaten out per day, or None to show
+            all options (0, 1, 2, 3).
+        work_hub: Optional job hub name (e.g. 'DIFC', 'Internet City'), matched
+            case-insensitively to show commute minutes (or 'unknown').
+
+    Returns:
+        A compact plain JSON-ready dict with ranked 'areas', 'skipped' areas
+        that lack rent data for room_type, and 'permit_checklist' once at the
+        top level for shared housing. Returns an error dict if inputs are
+        invalid or no area supports room_type.
+    """
+    try:
+        base_profile = _build_profile(
+            savings_aed=savings_aed,
+            months_wanted=months_wanted,
+            room_type=None,
+            transport=transport,
+            eats_out_meals_per_day=eats_out_meals_per_day,
+        )
+    except ValidationError as exc:
+        return {"error": f"Invalid input: {exc}"}
+
+    normalized_room_type = room_type.strip().lower()
+    areas = db.list_areas()
+    assumptions = db.get_cost_assumptions()
+
+    ranked: list[dict[str, Any]] = []
+    skipped: list[dict[str, str]] = []
+    permit_checklist: str | None = None
+
+    for area_obj in areas:
+        if normalized_room_type not in area_obj.rent_monthly:
+            skipped.append(
+                {
+                    "area": area_obj.name,
+                    "reason": f"No rent data for room_type '{room_type}'.",
+                }
+            )
+            continue
+
+        valid_room_type = cast(RoomType, normalized_room_type)
+        area_profile = base_profile.model_copy(update={"room_type": valid_room_type})
+        plan = _plan_for_area(area_obj, valid_room_type, area_profile, assumptions)
+        if permit_checklist is None and "permit_checklist" in plan:
+            permit_checklist = plan["permit_checklist"]
+
+        ranked.append(
+            {
+                "area": plan["area"],
+                "runway_min_months": plan["runway_min_months"],
+                "runway_max_months": plan["runway_max_months"],
+                "monthly_total_aed": plan["monthly_total_aed"],
+                "daily_budget_aed": plan["daily_budget_aed"],
+                "commute_min": _lookup_commute(area_obj.commute_min, work_hub),
+                "warnings": plan["warnings"],
+            }
+        )
+
+    if not ranked:
+        available_room_types = sorted(
+            {rt for area_obj in areas for rt in area_obj.rent_monthly.keys()}
+        )
+        return {
+            "error": f"No area has rent data for room_type '{room_type}'.",
+            "available_room_types": available_room_types,
+        }
+
+    ranked.sort(
+        key=lambda item: (
+            -item["runway_min_months"],
+            -item["runway_max_months"],
+            item["area"],
+        )
+    )
+
+    cleaned_hub = work_hub.strip() if work_hub and work_hub.strip() else None
+    result: dict[str, Any] = {
+        "room_type": normalized_room_type,
+        "work_hub": cleaned_hub,
+        "areas": ranked,
+        "skipped": skipped,
+    }
+    if permit_checklist is not None:
+        result["permit_checklist"] = permit_checklist
+    return result

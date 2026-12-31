@@ -11,7 +11,7 @@ import shutil
 from langchain_core.tools import BaseTool
 import pytest
 
-from app.agent.tools import calculate_runway, get_area
+from app.agent.tools import calculate_runway, compare_areas, get_area
 from app.budget.engine import calculate_budget
 from app.config import settings
 from app.data.db import get_area as db_get_area
@@ -64,10 +64,13 @@ def _build_db_with_alpha_overrides(
 def test_tools_are_langchain_tools_with_docstrings() -> None:
     assert isinstance(get_area, BaseTool)
     assert isinstance(calculate_runway, BaseTool)
+    assert isinstance(compare_areas, BaseTool)
     assert get_area.name == "get_area"
     assert calculate_runway.name == "calculate_runway"
+    assert compare_areas.name == "compare_areas"
     assert get_area.description.strip() != ""
     assert calculate_runway.description.strip() != ""
+    assert compare_areas.description.strip() != ""
 
 
 def test_get_area_returns_plain_dict(fake_db: Path) -> None:
@@ -186,10 +189,19 @@ def test_tool_outputs_are_plain_json(
             "months_wanted": 3,
         }
     )
+    compare_out = compare_areas.invoke(
+        {
+            "room_type": "bed_space",
+            "savings_aed": 5000,
+            "months_wanted": 3,
+            "work_hub": "Fake Hub",
+        }
+    )
 
     # Round-tripping through json.dumps/loads proves no tuples, dates, or Decimals remain
     assert json.loads(json.dumps(area_out)) == area_out
     assert json.loads(json.dumps(runway_out)) == runway_out
+    assert json.loads(json.dumps(compare_out)) == compare_out
 
 
 def test_calculate_runway_missing_deposit_uses_zero_and_warns(fake_db: Path) -> None:
@@ -336,5 +348,207 @@ def test_calculate_runway_invalid_profile_input_returns_error(
     payload = {"area": "Fake Alpha", "room_type": "bed_space", **bad_kwargs}
 
     result = calculate_runway.invoke(payload)
+
+    assert "error" in result
+
+
+def test_compare_areas_ranks_by_runway_min_and_matches_calculate_runway(
+    fake_db: Path,
+) -> None:
+    result = compare_areas.invoke(
+        {
+            "room_type": "bed_space",
+            "savings_aed": 5000,
+            "months_wanted": 3,
+            "transport": "public",
+            "eats_out_meals_per_day": 1,
+        }
+    )
+
+    # Fake Alpha has lower rent and meal cost than Fake Beta, so it ranks first
+    assert [item["area"] for item in result["areas"]] == ["Fake Alpha", "Fake Beta"]
+    assert result["areas"][0]["runway_min_months"] > result["areas"][1]["runway_min_months"]
+    assert result["skipped"] == []
+    assert result["permit_checklist"] == EXPECTED_PERMIT_CHECKLIST
+
+    for item in result["areas"]:
+        # Compact output: no full breakdown, runway_options, or repeated checklist
+        assert "monthly_breakdown" not in item
+        assert "runway_options" not in item
+        assert "permit_checklist" not in item
+
+        single = calculate_runway.invoke(
+            {
+                "area": item["area"],
+                "room_type": "bed_space",
+                "savings_aed": 5000,
+                "months_wanted": 3,
+                "transport": "public",
+                "eats_out_meals_per_day": 1,
+            }
+        )
+        assert item["runway_min_months"] == single["runway_min_months"]
+        assert item["runway_max_months"] == single["runway_max_months"]
+        assert item["monthly_total_aed"] == single["monthly_total_aed"]
+        assert item["daily_budget_aed"] == single["daily_budget_aed"]
+        assert item["warnings"] == single["warnings"]
+
+
+def test_compare_areas_skips_areas_without_room_type(fake_db: Path) -> None:
+    # Fake Alpha has partition; Fake Beta does not
+    result = compare_areas.invoke(
+        {
+            "room_type": "partition",
+            "savings_aed": 5000,
+        }
+    )
+
+    assert [item["area"] for item in result["areas"]] == ["Fake Alpha"]
+    assert len(result["skipped"]) == 1
+    assert result["skipped"][0]["area"] == "Fake Beta"
+    assert "partition" in result["skipped"][0]["reason"].lower()
+
+
+def test_compare_areas_work_hub_case_insensitive_and_unknown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_copy = tmp_path / "data"
+    shutil.copytree(FIXTURES_DIR, data_copy)
+
+    # Remove Fake Hub from Fake Beta so one area knows the hub and one doesn't
+    beta_path = data_copy / "areas" / "fake_beta.json"
+    beta_data = json.loads(beta_path.read_text(encoding="utf-8"))
+    beta_data["commute_min"] = {}
+    beta_path.write_text(json.dumps(beta_data), encoding="utf-8")
+
+    db_file = tmp_path / "hub_test.db"
+    monkeypatch.setattr(settings, "database_path", str(db_file))
+    rebuild_db(data_dir=data_copy)
+
+    result = compare_areas.invoke(
+        {
+            "room_type": "bed_space",
+            "savings_aed": 5000,
+            "work_hub": "fake hub",  # lowercase to test case-insensitive match
+        }
+    )
+
+    commute_by_area = {item["area"]: item["commute_min"] for item in result["areas"]}
+    assert commute_by_area == {"Fake Alpha": 20, "Fake Beta": "unknown"}
+
+    no_hub_result = compare_areas.invoke(
+        {
+            "room_type": "bed_space",
+            "savings_aed": 5000,
+        }
+    )
+    assert all(item["commute_min"] is None for item in no_hub_result["areas"])
+
+
+def test_compare_areas_tie_breaks_by_runway_max_then_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_copy = tmp_path / "data"
+    shutil.copytree(FIXTURES_DIR, data_copy)
+
+    # All three areas share the same high cost -> identical runway_min_months (2.9).
+    # Fake Zebra has a lower min rent -> higher runway_max_months (beats alphabetical).
+    # Fake Alpha and Fake Beta tie on both min and max -> sorted alphabetically.
+    def _write_area(filename: str, name: str, bed_space_range: list[int]) -> None:
+        area_json = {
+            "name": name,
+            "nearest_metro": "Test Metro",
+            "rent_monthly": {"bed_space": bed_space_range},
+            "deposit_aed": [100, 100],
+            "meal_cost": [10, 20],
+            "grocery_level": "low",
+            "commute_min": {"Fake Hub": 20},
+            "notes": "FAKE TIE TEST DATA",
+            "sources": ["FAKE FIXTURE, 2026-01-01"],
+        }
+        (data_copy / "areas" / filename).write_text(
+            json.dumps(area_json), encoding="utf-8"
+        )
+
+    _write_area("fake_alpha.json", "Fake Alpha", [200, 300])
+    _write_area("fake_beta.json", "Fake Beta", [200, 300])
+    _write_area("fake_zebra.json", "Fake Zebra", [100, 300])
+
+    db_file = tmp_path / "tie_test.db"
+    monkeypatch.setattr(settings, "database_path", str(db_file))
+    rebuild_db(data_dir=data_copy)
+
+    result = compare_areas.invoke(
+        {
+            "room_type": "bed_space",
+            "savings_aed": 5100,
+            "transport": "public",
+            "eats_out_meals_per_day": 0,
+        }
+    )
+
+    areas = result["areas"]
+    assert [item["area"] for item in areas] == [
+        "Fake Zebra",
+        "Fake Alpha",
+        "Fake Beta",
+    ]
+    assert areas[0]["runway_min_months"] == areas[1]["runway_min_months"]
+    assert areas[1]["runway_min_months"] == areas[2]["runway_min_months"]
+    assert areas[0]["runway_max_months"] > areas[1]["runway_max_months"]
+    assert areas[1]["runway_max_months"] == areas[2]["runway_max_months"]
+
+
+def test_compare_areas_omits_permit_checklist_for_studio(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _build_db_with_alpha_overrides(
+        tmp_path, monkeypatch, extra_rent={"studio": [900, 1100]}
+    )
+
+    result = compare_areas.invoke(
+        {
+            "room_type": "studio",
+            "savings_aed": 10000,
+        }
+    )
+
+    assert "error" not in result
+    assert "permit_checklist" not in result
+    assert [item["area"] for item in result["areas"]] == ["Fake Alpha"]
+    assert [item["area"] for item in result["skipped"]] == ["Fake Beta"]
+
+
+@pytest.mark.parametrize("bad_room_type", ["studio", "penthouse"])
+def test_compare_areas_no_matching_areas_returns_error(
+    fake_db: Path, bad_room_type: str
+) -> None:
+    result = compare_areas.invoke(
+        {
+            "room_type": bad_room_type,
+            "savings_aed": 5000,
+        }
+    )
+
+    assert "error" in result
+    assert bad_room_type in result["error"]
+    assert result["available_room_types"] == ["bed_space", "partition", "shared_room"]
+
+
+@pytest.mark.parametrize(
+    "bad_kwargs",
+    [
+        {"savings_aed": -100},
+        {"savings_aed": 5000, "months_wanted": 0},
+        {"savings_aed": 5000, "transport": "helicopter"},
+        {"savings_aed": 5000, "eats_out_meals_per_day": 5},
+    ],
+)
+def test_compare_areas_invalid_profile_input_returns_error(
+    fake_db: Path, bad_kwargs: dict[str, object]
+) -> None:
+    payload = {"room_type": "bed_space", **bad_kwargs}
+
+    result = compare_areas.invoke(payload)
 
     assert "error" in result
