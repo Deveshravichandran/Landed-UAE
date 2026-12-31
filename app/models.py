@@ -37,6 +37,8 @@ class Area(BaseModel):
     meal_cost: tuple[int, int]
     grocery_level: GroceryLevel
     commute_min: dict[str, int]
+    dubizzle_neighborhood_id: int | None = Field(default=None, gt=0)
+    propertyfinder_location_id: int | None = Field(default=None, gt=0)
     notes: str
     sources: list[str] = Field(min_length=1)
 

@@ -14,6 +14,8 @@
     "Internet City": 40,
     "DIFC": 15
   },
+  "dubizzle_neighborhood_id": 97,
+  "propertyfinder_location_id": 19,
   "notes": "Bed spaces (usual budgets AED 600–800; premium AED 1,200–1,300 cleaner/co-living with building cleaning) and partitions (starting around AED 1,300–1,400) include electricity (DEWA) and bills, and are the best options for job seekers. Shared rooms are a form of bed space (3–6 people sharing a ~AED 4,000 room, bills included). Studios (~AED 3,000 typical) and 1 BHKs (from ~AED 4,000, not a room type in the app yet): electricity not included (DEWA billed separately). Deposit for a bed space or partition is AED 300–500 (set by each landlord, not by rent). Groceries: supermarket chains like Lulu and Nesto cost the same across Dubai, and corner shops cost more. Food benchmarks: cooking all 3 meals at home ~AED 500/month; Karama mess meal plans (2–3 meals/day, not modelled yet) ~AED 1,500/month; mix of eating out and cooking from ~AED 2,000/month; all 3 meals out AED 2,500–3,000/month. Metro from ADCB: Internet City is usually 30–40 min (up to ~50 min, ~21 km) and DIFC is around 15 min (up to 20 min, ~3 km); peak-hour trains are crowded, sometimes with no room to stand.",
   "sources": [
     "rent_monthly.bed_space [400, 1300]: Resident interviews, Karama (in person), checked 2026-12-27 (confirm later with a Dubizzle search; check exact co-living name sounding like 'dot co live').",
@@ -25,6 +27,7 @@
     "meal_cost [26, 32]: Derived from resident interviews, Karama (in person), checked 2026-12-27 — AED 2,500–3,000/month for eating all 3 meals out, divided by 90 meals and 1.05 eat-out buffer (derived 2026-12-30).",
     "Food budget benchmarks (home AED 500, mess AED 1,500, mix from AED 2,000, all out AED 2,500–3,000): Resident interviews, Karama (in person), checked 2026-12-27.",
     "grocery_level 'medium': Own knowledge, Karama, checked 2026-12-30 (supermarket chains like Lulu and Nesto cost the same across Dubai; corner shops cost more).",
-    "commute_min (Internet City 40 min from 30–50 range, DIFC 15 min from 15–20 range) & nearest_metro 'ADCB': Own experience, Karama (metro from ADCB station), checked 2026-12-27."
+    "commute_min (Internet City 40 min from 30–50 range, DIFC 15 min from 15–20 range) & nearest_metro 'ADCB': Own experience, Karama (metro from ADCB station), checked 2026-12-27.",
+    "Dubizzle and Property Finder search URLs, checked 2026-12-31"
   ]
 }

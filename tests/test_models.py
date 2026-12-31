@@ -162,6 +162,27 @@ def test_area_deposit_is_optional_and_validated() -> None:
     assert with_deposit.deposit_aed == (300, 500)
 
 
+def test_area_listing_ids_optional_and_positive_only() -> None:
+    without_ids = Area(**_sample_area_data())
+    with_ids = Area(
+        **_sample_area_data(
+            dubizzle_neighborhood_id=97,
+            propertyfinder_location_id=19,
+        )
+    )
+
+    assert without_ids.dubizzle_neighborhood_id is None
+    assert without_ids.propertyfinder_location_id is None
+    assert with_ids.dubizzle_neighborhood_id == 97
+    assert with_ids.propertyfinder_location_id == 19
+
+    for bad_id in (0, -1):
+        with pytest.raises(ValidationError):
+            Area(**_sample_area_data(dubizzle_neighborhood_id=bad_id))
+        with pytest.raises(ValidationError):
+            Area(**_sample_area_data(propertyfinder_location_id=bad_id))
+
+
 def test_eats_out_above_three_is_rejected() -> None:
     with pytest.raises(ValidationError):
         UserProfile(savings_aed=17000, eats_out_meals_per_day=4)
