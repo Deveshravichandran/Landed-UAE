@@ -9,6 +9,7 @@ Rules:
 """
 
 from typing import Any, cast
+from urllib.parse import urlencode
 
 from langchain_core.tools import tool
 from pydantic import ValidationError
@@ -29,6 +30,24 @@ PERMIT_CHECKLIST: str = (
 
 UNKNOWN_DEPOSIT_WARNING: str = (
     "Deposit unknown for this area; the runway may be a little optimistic."
+)
+
+DUBIZZLE_SHARED_BASE_URL: str = (
+    "https://dubai.dubizzle.com/en/property-for-rent/rooms-for-rent-flatmates/"
+)
+
+PROPERTYFINDER_SEARCH_BASE_URL: str = (
+    "https://www.propertyfinder.ae/en/search"
+)
+
+SHARED_HOUSING_LISTING_NOTE: str = (
+    "This app only links to search pages and cannot check whether a specific "
+    "listing is permitted."
+)
+
+STUDIO_YEARLY_RENT_NOTE: str = (
+    "Many studios are listed with yearly rent; try the yearly filter on the "
+    "site too."
 )
 
 
@@ -308,4 +327,129 @@ def compare_areas(
     }
     if permit_checklist is not None:
         result["permit_checklist"] = permit_checklist
+    return result
+
+
+@tool
+def build_listing_links(
+    area: str,
+    room_type: str,
+    max_rent_aed: int | None = None,
+) -> dict[str, Any]:
+    """Build pre-filtered listing search URLs for one Dubai area and room type.
+
+    Use this tool after picking an area and room type to give the user
+    ready-to-open search links on Dubizzle (for bed_space, shared_room,
+    partition) or Property Finder (for studio). Never scrape listing sites or
+    invent location IDs.
+
+    Args:
+        area: Dubai area name (case-insensitive, e.g. 'Karama').
+        room_type: One of 'bed_space', 'shared_room', 'partition', or 'studio'.
+        max_rent_aed: Maximum monthly rent in whole AED (> 0), or None to use
+            the high end of the area's rent range for room_type.
+
+    Returns:
+        A plain JSON-ready dict with 'links', 'max_rent_aed', 'warnings',
+        'notes', and 'permit_checklist' (for shared housing). Returns an error
+        dict if the area, room_type, or max_rent_aed is invalid.
+    """
+    area_obj = db.get_area(area.strip())
+    if area_obj is None:
+        available_areas = [a.name for a in db.list_areas()]
+        return {
+            "error": f"Area '{area}' not found.",
+            "available_areas": available_areas,
+        }
+
+    normalized_room_type = room_type.strip().lower()
+    if normalized_room_type not in area_obj.rent_monthly:
+        return {
+            "error": (
+                f"Area '{area_obj.name}' has no rent data for "
+                f"room_type '{room_type}'."
+            ),
+            "available_room_types": sorted(area_obj.rent_monthly.keys()),
+        }
+
+    valid_room_type = cast(RoomType, normalized_room_type)
+
+    if max_rent_aed is not None:
+        if max_rent_aed <= 0:
+            return {
+                "error": (
+                    f"max_rent_aed must be a positive whole number, "
+                    f"got {max_rent_aed}."
+                )
+            }
+        resolved_max_rent = max_rent_aed
+    else:
+        resolved_max_rent = area_obj.rent_monthly[valid_room_type][1]
+
+    links: list[dict[str, str]] = []
+    warnings: list[str] = []
+    notes: list[str] = []
+
+    if valid_room_type in SHARED_HOUSING_ROOM_TYPES:
+        notes.append(SHARED_HOUSING_LISTING_NOTE)
+        if area_obj.dubizzle_neighborhood_id is not None:
+            query = urlencode(
+                {
+                    "price__gte": 0,
+                    "price__lte": resolved_max_rent,
+                    "neighborhood": area_obj.dubizzle_neighborhood_id,
+                }
+            )
+            links.append(
+                {
+                    "site": "Dubizzle",
+                    "url": f"{DUBIZZLE_SHARED_BASE_URL}?{query}",
+                }
+            )
+        else:
+            warnings.append(
+                f"No Dubizzle neighborhood ID on file for {area_obj.name}; "
+                "cannot build a Dubizzle search link."
+            )
+    elif valid_room_type == "studio":
+        notes.append(STUDIO_YEARLY_RENT_NOTE)
+        if area_obj.propertyfinder_location_id is not None:
+            query = urlencode(
+                {
+                    "l": area_obj.propertyfinder_location_id,
+                    "c": 2,
+                    "t": 1,
+                    "bdr[]": 0,
+                    "pt": resolved_max_rent,
+                    "fu": 0,
+                    "rp": "m",
+                    "ob": "mr",
+                }
+            )
+            links.append(
+                {
+                    "site": "Property Finder",
+                    "url": f"{PROPERTYFINDER_SEARCH_BASE_URL}?{query}",
+                }
+            )
+        else:
+            warnings.append(
+                f"No Property Finder location ID on file for {area_obj.name}; "
+                "cannot build a Property Finder search link."
+            )
+    else:
+        warnings.append(
+            f"No listing site set up for room type '{valid_room_type}' yet."
+        )
+
+    result: dict[str, Any] = {
+        "area": area_obj.name,
+        "room_type": valid_room_type,
+        "max_rent_aed": resolved_max_rent,
+        "links": links,
+        "warnings": warnings,
+        "notes": notes,
+    }
+    if valid_room_type in SHARED_HOUSING_ROOM_TYPES:
+        result["permit_checklist"] = PERMIT_CHECKLIST
     return result

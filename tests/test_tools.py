@@ -7,11 +7,18 @@ redirects settings.database_path with monkeypatch. No real DB or network calls.
 import json
 from pathlib import Path
 import shutil
+from urllib.parse import parse_qs, urlparse
 
 from langchain_core.tools import BaseTool
 import pytest
 
-from app.agent.tools import calculate_runway, compare_areas, get_area
+import app.agent.tools as tools_module
+from app.agent.tools import (
+    build_listing_links,
+    calculate_runway,
+    compare_areas,
+    get_area,
+)
 from app.budget.engine import calculate_budget
 from app.config import settings
 from app.data.db import get_area as db_get_area
@@ -42,6 +49,8 @@ def _build_db_with_alpha_overrides(
     *,
     deposit_aed: list[int] | None = None,
     extra_rent: dict[str, list[int]] | None = None,
+    dubizzle_neighborhood_id: int | None = None,
+    propertyfinder_location_id: int | None = None,
 ) -> Path:
     """Copy tests/fixtures/, tweak Fake Alpha JSON, and rebuild into tmp_path."""
     data_copy = tmp_path / "data"
@@ -53,6 +62,10 @@ def _build_db_with_alpha_overrides(
         alpha_data["deposit_aed"] = deposit_aed
     if extra_rent is not None:
         alpha_data["rent_monthly"].update(extra_rent)
+    if dubizzle_neighborhood_id is not None:
+        alpha_data["dubizzle_neighborhood_id"] = dubizzle_neighborhood_id
+    if propertyfinder_location_id is not None:
+        alpha_data["propertyfinder_location_id"] = propertyfinder_location_id
     alpha_path.write_text(json.dumps(alpha_data), encoding="utf-8")
 
     db_file = tmp_path / "custom_tools_test.db"
@@ -61,16 +74,30 @@ def _build_db_with_alpha_overrides(
     return db_file
 
 
+def _assert_same_url(actual: str, expected: str) -> None:
+    """Compare scheme, host, path, and parsed query params (order-independent)."""
+    parsed_actual = urlparse(actual)
+    parsed_expected = urlparse(expected)
+
+    assert parsed_actual.scheme == parsed_expected.scheme
+    assert parsed_actual.netloc == parsed_expected.netloc
+    assert parsed_actual.path == parsed_expected.path
+    assert parse_qs(parsed_actual.query) == parse_qs(parsed_expected.query)
+
+
 def test_tools_are_langchain_tools_with_docstrings() -> None:
     assert isinstance(get_area, BaseTool)
     assert isinstance(calculate_runway, BaseTool)
     assert isinstance(compare_areas, BaseTool)
+    assert isinstance(build_listing_links, BaseTool)
     assert get_area.name == "get_area"
     assert calculate_runway.name == "calculate_runway"
     assert compare_areas.name == "compare_areas"
+    assert build_listing_links.name == "build_listing_links"
     assert get_area.description.strip() != ""
     assert calculate_runway.description.strip() != ""
     assert compare_areas.description.strip() != ""
+    assert build_listing_links.description.strip() != ""
 
 
 def test_get_area_returns_plain_dict(fake_db: Path) -> None:
@@ -178,7 +205,14 @@ def test_calculate_runway_with_months_wanted_returns_daily_budget(
 def test_tool_outputs_are_plain_json(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _build_db_with_alpha_overrides(tmp_path, monkeypatch, deposit_aed=[200, 300])
+    _build_db_with_alpha_overrides(
+        tmp_path,
+        monkeypatch,
+        deposit_aed=[200, 300],
+        extra_rent={"studio": [2500, 3500]},
+        dubizzle_neighborhood_id=97,
+        propertyfinder_location_id=19,
+    )
 
     area_out = get_area.invoke({"name": "Fake Alpha"})
     runway_out = calculate_runway.invoke(
@@ -197,11 +231,19 @@ def test_tool_outputs_are_plain_json(
             "work_hub": "Fake Hub",
         }
     )
+    links_shared_out = build_listing_links.invoke(
+        {"area": "Fake Alpha", "room_type": "bed_space", "max_rent_aed": 1000}
+    )
+    links_studio_out = build_listing_links.invoke(
+        {"area": "Fake Alpha", "room_type": "studio", "max_rent_aed": 3500}
+    )
 
     # Round-tripping through json.dumps/loads proves no tuples, dates, or Decimals remain
     assert json.loads(json.dumps(area_out)) == area_out
     assert json.loads(json.dumps(runway_out)) == runway_out
     assert json.loads(json.dumps(compare_out)) == compare_out
+    assert json.loads(json.dumps(links_shared_out)) == links_shared_out
+    assert json.loads(json.dumps(links_studio_out)) == links_studio_out
 
 
 def test_calculate_runway_missing_deposit_uses_zero_and_warns(fake_db: Path) -> None:
@@ -552,3 +594,170 @@ def test_compare_areas_invalid_profile_input_returns_error(
     result = compare_areas.invoke(payload)
 
     assert "error" in result
+
+
+@pytest.mark.parametrize("room_type", ["bed_space", "shared_room", "partition"])
+def test_build_listing_links_shared_housing_matches_real_dubizzle_example(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, room_type: str
+) -> None:
+    _build_db_with_alpha_overrides(
+        tmp_path, monkeypatch, dubizzle_neighborhood_id=97
+    )
+
+    result = build_listing_links.invoke(
+        {"area": "Fake Alpha", "room_type": room_type, "max_rent_aed": 1000}
+    )
+
+    expected_url = (
+        "https://dubai.dubizzle.com/en/property-for-rent/rooms-for-rent-flatmates/"
+        "?price__lte=1000&price__gte=0&neighborhood=97"
+    )
+    assert result["area"] == "Fake Alpha"
+    assert result["room_type"] == room_type
+    assert result["max_rent_aed"] == 1000
+    assert result["warnings"] == []
+    assert len(result["links"]) == 1
+    assert result["links"][0]["site"] == "Dubizzle"
+    _assert_same_url(result["links"][0]["url"], expected_url)
+    assert result["permit_checklist"] == EXPECTED_PERMIT_CHECKLIST
+    assert any("cannot check" in note.lower() for note in result["notes"])
+
+
+def test_build_listing_links_studio_matches_real_propertyfinder_example(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _build_db_with_alpha_overrides(
+        tmp_path,
+        monkeypatch,
+        extra_rent={"studio": [2500, 3500]},
+        propertyfinder_location_id=19,
+    )
+
+    result = build_listing_links.invoke(
+        {"area": "Fake Alpha", "room_type": "studio", "max_rent_aed": 3500}
+    )
+
+    expected_url = (
+        "https://www.propertyfinder.ae/en/search"
+        "?l=19&c=2&t=1&bdr%5B%5D=0&pt=3500&fu=0&rp=m&ob=mr"
+    )
+    assert result["area"] == "Fake Alpha"
+    assert result["room_type"] == "studio"
+    assert result["max_rent_aed"] == 3500
+    assert result["warnings"] == []
+    assert len(result["links"]) == 1
+    assert result["links"][0]["site"] == "Property Finder"
+    _assert_same_url(result["links"][0]["url"], expected_url)
+    assert "permit_checklist" not in result
+    assert (
+        "Many studios are listed with yearly rent; try the yearly filter on the site too."
+        in result["notes"]
+    )
+
+
+def test_build_listing_links_default_max_rent_uses_area_high_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _build_db_with_alpha_overrides(
+        tmp_path,
+        monkeypatch,
+        extra_rent={"studio": [2500, 3500]},
+        dubizzle_neighborhood_id=97,
+        propertyfinder_location_id=19,
+    )
+
+    # Fake Alpha partition rent is [300, 400] -> default max_rent_aed is 400
+    shared_res = build_listing_links.invoke(
+        {"area": "Fake Alpha", "room_type": "partition"}
+    )
+    assert shared_res["max_rent_aed"] == 400
+    assert parse_qs(urlparse(shared_res["links"][0]["url"]).query)["price__lte"] == [
+        "400"
+    ]
+
+    # Fake Alpha studio rent is [2500, 3500] -> default max_rent_aed is 3500
+    studio_res = build_listing_links.invoke(
+        {"area": "Fake Alpha", "room_type": "studio"}
+    )
+    assert studio_res["max_rent_aed"] == 3500
+    assert parse_qs(urlparse(studio_res["links"][0]["url"]).query)["pt"] == ["3500"]
+
+
+def test_build_listing_links_missing_site_id_returns_no_link_and_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Add studio rent, but leave both site IDs as None
+    _build_db_with_alpha_overrides(
+        tmp_path, monkeypatch, extra_rent={"studio": [2500, 3500]}
+    )
+
+    shared_res = build_listing_links.invoke(
+        {"area": "Fake Alpha", "room_type": "bed_space"}
+    )
+    assert shared_res["links"] == []
+    assert len(shared_res["warnings"]) == 1
+    assert "dubizzle" in shared_res["warnings"][0].lower()
+    assert shared_res["permit_checklist"] == EXPECTED_PERMIT_CHECKLIST
+
+    studio_res = build_listing_links.invoke(
+        {"area": "Fake Alpha", "room_type": "studio"}
+    )
+    assert studio_res["links"] == []
+    assert len(studio_res["warnings"]) == 1
+    assert "property finder" in studio_res["warnings"][0].lower()
+    assert "permit_checklist" not in studio_res
+
+
+def test_build_listing_links_unknown_area_returns_error(fake_db: Path) -> None:
+    result = build_listing_links.invoke(
+        {"area": "Atlantis", "room_type": "bed_space"}
+    )
+
+    assert "error" in result
+    assert "Atlantis" in result["error"]
+    assert result["available_areas"] == ["Fake Alpha", "Fake Beta"]
+
+
+@pytest.mark.parametrize("bad_room_type", ["partition", "studio", "penthouse"])
+def test_build_listing_links_unavailable_room_type_returns_error(
+    fake_db: Path, bad_room_type: str
+) -> None:
+    result = build_listing_links.invoke(
+        {"area": "Fake Beta", "room_type": bad_room_type}
+    )
+
+    assert "error" in result
+    assert bad_room_type in result["error"]
+    assert result["available_room_types"] == ["bed_space", "shared_room"]
+
+
+@pytest.mark.parametrize("bad_max_rent", [0, -500])
+def test_build_listing_links_invalid_max_rent_returns_error(
+    fake_db: Path, bad_max_rent: int
+) -> None:
+    result = build_listing_links.invoke(
+        {"area": "Fake Alpha", "room_type": "bed_space", "max_rent_aed": bad_max_rent}
+    )
+
+    assert "error" in result
+
+
+def test_build_listing_links_unconfigured_room_type_warns_without_link(
+    fake_db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Simulate a future room type that exists in rent_monthly but has no site mapping yet
+    monkeypatch.setattr(
+        tools_module,
+        "SHARED_HOUSING_ROOM_TYPES",
+        frozenset({"bed_space", "shared_room"}),
+    )
+
+    result = build_listing_links.invoke(
+        {"area": "Fake Alpha", "room_type": "partition"}
+    )
+
+    assert "error" not in result
+    assert result["links"] == []
+    assert result["warnings"] == [
+        "No listing site set up for room type 'partition' yet."
+    ]
