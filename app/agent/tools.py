@@ -1,12 +1,158 @@
-"""Tools the agent can call. Each one is a thin wrapper around real code.
+"""LangChain tools the agent can call. Each tool is a thin wrapper around real code.
 
-YOU WRITE THIS (week 2). From DESIGN.md section 9:
-- calculate_runway     -> calls app.budget.engine
-- get_area             -> reads one area from SQLite
-- compare_areas        -> calls app.budget.engine for several areas
-- search_places        -> OpenStreetMap Overpass (cache the results)
-- build_listing_links  -> pre-filtered search URLs (no scraping)
-
-Keep each tool small: check inputs, call the real function, return
-plain data the LLM can explain.
+Rules:
+- Never do money maths here — call app.budget.engine.calculate_budget.
+- Never crash on bad user input — return a plain dict with an 'error' key so
+  the agent can recover and ask the user.
+- Always attach the shared-housing permit checklist in code (never leave it to
+  the LLM).
 """
+
+from typing import Any, cast
+
+from langchain_core.tools import tool
+from pydantic import ValidationError
+
+from app.budget.engine import calculate_budget
+from app.data import db
+from app.models import RoomType, UserProfile
+
+SHARED_HOUSING_ROOM_TYPES: frozenset[str] = frozenset(
+    {"bed_space", "shared_room", "partition"}
+)
+
+PERMIT_CHECKLIST: str = (
+    "Ask the landlord for the Dubai Municipality permit for shared housing. "
+    "If they can't show one, the place may be unpermitted, and tenants can "
+    "be evicted or fined."
+)
+
+UNKNOWN_DEPOSIT_WARNING: str = (
+    "Deposit unknown for this area; the runway may be a little optimistic."
+)
+
+
+@tool
+def get_area(name: str) -> dict[str, Any]:
+    """Look up living costs, nearest metro, commute times, and notes for one Dubai area.
+
+    Use this tool when the user asks about a specific neighbourhood (for example,
+    'Karama' or 'Al Nahda') or when you need an area's typical rents and meal
+    prices before planning.
+
+    Args:
+        name: Name of the Dubai area (case-insensitive, e.g. 'Karama').
+
+    Returns:
+        A plain JSON-ready dict with the area's details, or an error dict with
+        'available_areas' if the area is not in the database.
+    """
+    area_obj = db.get_area(name.strip())
+    if area_obj is None:
+        available_areas = [a.name for a in db.list_areas()]
+        return {
+            "error": f"Area '{name}' not found.",
+            "available_areas": available_areas,
+        }
+    return area_obj.model_dump(mode="json")
+
+
+@tool
+def calculate_runway(
+    area: str,
+    room_type: str,
+    savings_aed: int,
+    months_wanted: int | None = None,
+    transport: str | None = None,
+    eats_out_meals_per_day: int | None = None,
+) -> dict[str, Any]:
+    """Calculate monthly costs, budget runway (in months), and daily spending limit.
+
+    Always use this tool for any budget or runway calculation — never calculate
+    money figures yourself. If the user did not specify transport or how often
+    they eat out, leave those arguments as None so the tool returns the runway
+    for every option.
+
+    Args:
+        area: Dubai area name (case-insensitive, e.g. 'Karama').
+        room_type: One of 'bed_space', 'shared_room', 'partition', or 'studio'.
+        savings_aed: Total savings available in whole AED (must be >= 0).
+        months_wanted: Target stay length in months (>= 1), or None if not given.
+        transport: 'public' (metro/bus) or 'cab', or None to show both options.
+        eats_out_meals_per_day: 0 to 3 meals eaten out per day, or None to show
+            all options (0, 1, 2, 3).
+
+    Returns:
+        A plain JSON-ready dict with monthly_breakdown, runway_min_months,
+        runway_max_months, runway_options, daily_budget_aed, stay_affordable,
+        one_time_costs, deposit_note, warnings, and permit_checklist (for shared
+        housing). Returns an error dict if the area, room_type, or inputs are
+        invalid.
+    """
+    area_obj = db.get_area(area.strip())
+    if area_obj is None:
+        available_areas = [a.name for a in db.list_areas()]
+        return {
+            "error": f"Area '{area}' not found.",
+            "available_areas": available_areas,
+        }
+
+    normalized_room_type = room_type.strip().lower()
+    if normalized_room_type not in area_obj.rent_monthly:
+        return {
+            "error": (
+                f"Area '{area_obj.name}' has no rent data for "
+                f"room_type '{room_type}'."
+            ),
+            "available_room_types": sorted(area_obj.rent_monthly.keys()),
+        }
+
+    valid_room_type = cast(RoomType, normalized_room_type)
+    normalized_transport = (
+        transport.strip().lower() if transport is not None else None
+    )
+
+    try:
+        profile = UserProfile.model_validate(
+            {
+                "savings_aed": savings_aed,
+                "months_wanted": months_wanted,
+                "room_type": valid_room_type,
+                "transport": normalized_transport,
+                "eats_out_meals_per_day": eats_out_meals_per_day,
+            }
+        )
+    except ValidationError as exc:
+        return {"error": f"Invalid input: {exc}"}
+
+    warnings: list[str] = []
+    if area_obj.deposit_aed is not None:
+        deposit_high = area_obj.deposit_aed[1]
+        one_time_costs = {"deposit": deposit_high}
+        deposit_note = (
+            f"Used the high end of {area_obj.name}'s deposit_aed "
+            f"(AED {deposit_high}) as a safe one-time deposit estimate."
+        )
+    else:
+        one_time_costs = {"deposit": 0}
+        deposit_note = (
+            f"No deposit_aed data for {area_obj.name}; used AED 0 as "
+            f"one-time deposit."
+        )
+        warnings.append(UNKNOWN_DEPOSIT_WARNING)
+
+    assumptions = db.get_cost_assumptions()
+    summary = calculate_budget(
+        area=area_obj,
+        room_type=valid_room_type,
+        profile=profile,
+        one_time_costs=one_time_costs,
+        assumptions=assumptions,
+    )
+
+    result: dict[str, Any] = summary.model_dump(mode="json")
+    result["deposit_note"] = deposit_note
+    result["warnings"] = warnings
+    if valid_room_type in SHARED_HOUSING_ROOM_TYPES:
+        result["permit_checklist"] = PERMIT_CHECKLIST
+    return result
