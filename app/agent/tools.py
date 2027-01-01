@@ -8,15 +8,16 @@ Rules:
   the LLM).
 """
 
-from typing import Any, cast
+from typing import Any, cast, get_args
 from urllib.parse import urlencode
 
 from langchain_core.tools import tool
 from pydantic import ValidationError
 
+from app.agent.links import google_maps_walking_url, twogis_walking_url
 from app.budget.engine import calculate_budget, calculate_monthly_total
 from app.data import db
-from app.models import Area, CostAssumptions, RoomType, UserProfile
+from app.models import Area, CostAssumptions, Place, PlaceKind, RoomType, UserProfile
 
 SHARED_HOUSING_ROOM_TYPES: frozenset[str] = frozenset(
     {"bed_space", "shared_room", "partition"}
@@ -48,6 +49,12 @@ SHARED_HOUSING_LISTING_NOTE: str = (
 STUDIO_YEARLY_RENT_NOTE: str = (
     "Many studios are listed with yearly rent; try the yearly filter on the "
     "site too."
+)
+
+VALID_PLACE_KINDS: frozenset[str] = frozenset(get_args(PlaceKind))
+
+WALKING_SAFETY_LINE: str = (
+    "Cross only at marked crossings. Jaywalking fines start at AED 400."
 )
 
 
@@ -454,4 +461,138 @@ def build_listing_links(
     }
     if valid_room_type in SHARED_HOUSING_ROOM_TYPES:
         result["permit_checklist"] = PERMIT_CHECKLIST
+    return result
+
+
+def _format_place(place: Place, area_obj: Area) -> dict[str, Any]:
+    """Format one Place as a plain JSON-ready dict with walking links if available."""
+    links: list[dict[str, str]] = []
+    if area_obj.metro_lat is not None and area_obj.metro_lon is not None:
+        links = [
+            {
+                "label": "Walk there (2GIS)",
+                "url": twogis_walking_url(
+                    area_obj.metro_lat, area_obj.metro_lon, place.lat, place.lon
+                ),
+            },
+            {
+                "label": "Open in Google Maps",
+                "url": google_maps_walking_url(
+                    area_obj.metro_lat, area_obj.metro_lon, place.lat, place.lon
+                ),
+            },
+        ]
+
+    return {
+        "name": place.name,
+        "kind": place.kind,
+        "typical_meal_aed": (
+            list(place.typical_meal_aed)
+            if place.typical_meal_aed is not None
+            else None
+        ),
+        "notes": place.notes,
+        "source": place.source,
+        "links": links,
+    }
+
+
+@tool
+def search_places(
+    area: str,
+    kind: str | None = None,
+    max_meal_aed: int | None = None,
+) -> dict[str, Any]:
+    """Find hand-picked food places and supermarkets in a Dubai area, with walking links.
+
+    Use this tool after picking an area to suggest nearby restaurants, cafes,
+    and supermarkets with 2GIS (primary) and Google Maps (backup) walking links
+    from the area's nearest metro station.
+
+    Args:
+        area: Dubai area name (case-insensitive, e.g. 'Karama').
+        kind: Optional filter — one of 'restaurant', 'cafe', or 'supermarket',
+            or None to return all kinds.
+        max_meal_aed: Optional maximum meal price in whole AED (> 0). When set,
+            priced food places with high meal price <= max_meal_aed go in
+            'budget_friendly' and the rest in 'treat_yourself'. When None, all
+            priced food places are returned in one 'places' list sorted by low
+            meal price.
+
+    Returns:
+        A plain JSON-ready dict with walking links, 'supermarkets',
+        'other_places', 'warnings', and the jaywalking 'safety_note'. Returns
+        an error dict if area, kind, or max_meal_aed is invalid.
+    """
+    area_obj, error = _find_area(area)
+    if error is not None:
+        return error
+
+    normalized_kind: str | None = None
+    if kind is not None:
+        normalized_kind = kind.strip().lower()
+        if normalized_kind not in VALID_PLACE_KINDS:
+            return {
+                "error": f"Unknown place kind '{kind}'.",
+                "available_kinds": sorted(VALID_PLACE_KINDS),
+            }
+
+    if max_meal_aed is not None and max_meal_aed <= 0:
+        return {
+            "error": (
+                f"max_meal_aed must be a positive whole number, "
+                f"got {max_meal_aed}."
+            )
+        }
+
+    warnings: list[str] = []
+    if area_obj.metro_lat is None or area_obj.metro_lon is None:
+        warnings.append(
+            f"No metro coordinates on file for {area_obj.name}; "
+            "walking links could not be generated."
+        )
+
+    raw_places = db.get_places_for_area(area_obj.name)
+    if normalized_kind is not None:
+        raw_places = [p for p in raw_places if p.kind == normalized_kind]
+
+    priced: list[tuple[tuple[int, int], Place]] = []
+    supermarkets: list[dict[str, Any]] = []
+    other_places: list[dict[str, Any]] = []
+
+    for place in raw_places:
+        if place.kind == "supermarket":
+            supermarkets.append(_format_place(place, area_obj))
+        elif place.typical_meal_aed is None:
+            other_places.append(_format_place(place, area_obj))
+        else:
+            priced.append((place.typical_meal_aed, place))
+
+    priced.sort(key=lambda item: (item[0][0], item[1].name))
+
+    result: dict[str, Any] = {
+        "area": area_obj.name,
+        "nearest_metro": area_obj.nearest_metro,
+        "kind": normalized_kind,
+        "max_meal_aed": max_meal_aed,
+    }
+
+    if max_meal_aed is not None:
+        result["budget_friendly"] = [
+            _format_place(place, area_obj)
+            for meal_range, place in priced
+            if meal_range[1] <= max_meal_aed
+        ]
+        result["treat_yourself"] = [
+            _format_place(place, area_obj)
+            for meal_range, place in priced
+            if meal_range[1] > max_meal_aed
+        ]
+    else:
+        result["places"] = [_format_place(place, area_obj) for _, place in priced]
+
+    result["supermarkets"] = supermarkets
+    result["other_places"] = other_places
+    result["warnings"] = warnings
+    result["safety_note"] = WALKING_SAFETY_LINE
     return result

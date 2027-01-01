@@ -12,18 +12,20 @@ from urllib.parse import parse_qs, urlparse
 from langchain_core.tools import BaseTool
 import pytest
 
+from app.agent.links import google_maps_walking_url, twogis_walking_url
 import app.agent.tools as tools_module
 from app.agent.tools import (
     build_listing_links,
     calculate_runway,
     compare_areas,
     get_area,
+    search_places,
 )
 from app.budget.engine import calculate_budget
 from app.config import settings
 from app.data.db import get_area as db_get_area
 from app.data.db import get_cost_assumptions, rebuild_db
-from app.models import UserProfile
+from app.models import Place, UserProfile
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 
@@ -31,6 +33,10 @@ EXPECTED_PERMIT_CHECKLIST = (
     "Ask the landlord for the Dubai Municipality permit for shared housing. "
     "If they can't show one, the place may be unpermitted, and tenants can "
     "be evicted or fined."
+)
+
+EXPECTED_SAFETY_NOTE = (
+    "Cross only at marked crossings. Jaywalking fines start at AED 400."
 )
 
 
@@ -51,6 +57,9 @@ def _build_db_with_alpha_overrides(
     extra_rent: dict[str, list[int]] | None = None,
     dubizzle_neighborhood_id: int | None = None,
     propertyfinder_location_id: int | None = None,
+    metro_lat: float | None = None,
+    metro_lon: float | None = None,
+    extra_places: list[dict[str, object]] | None = None,
 ) -> Path:
     """Copy tests/fixtures/, tweak Fake Alpha JSON, and rebuild into tmp_path."""
     data_copy = tmp_path / "data"
@@ -66,7 +75,17 @@ def _build_db_with_alpha_overrides(
         alpha_data["dubizzle_neighborhood_id"] = dubizzle_neighborhood_id
     if propertyfinder_location_id is not None:
         alpha_data["propertyfinder_location_id"] = propertyfinder_location_id
+    if metro_lat is not None:
+        alpha_data["metro_lat"] = metro_lat
+    if metro_lon is not None:
+        alpha_data["metro_lon"] = metro_lon
     alpha_path.write_text(json.dumps(alpha_data), encoding="utf-8")
+
+    if extra_places:
+        places_path = data_copy / "places" / "fake_alpha.json"
+        places_data = json.loads(places_path.read_text(encoding="utf-8"))
+        places_data.extend(extra_places)
+        places_path.write_text(json.dumps(places_data), encoding="utf-8")
 
     db_file = tmp_path / "custom_tools_test.db"
     monkeypatch.setattr(settings, "database_path", str(db_file))
@@ -90,14 +109,17 @@ def test_tools_are_langchain_tools_with_docstrings() -> None:
     assert isinstance(calculate_runway, BaseTool)
     assert isinstance(compare_areas, BaseTool)
     assert isinstance(build_listing_links, BaseTool)
+    assert isinstance(search_places, BaseTool)
     assert get_area.name == "get_area"
     assert calculate_runway.name == "calculate_runway"
     assert compare_areas.name == "compare_areas"
     assert build_listing_links.name == "build_listing_links"
+    assert search_places.name == "search_places"
     assert get_area.description.strip() != ""
     assert calculate_runway.description.strip() != ""
     assert compare_areas.description.strip() != ""
     assert build_listing_links.description.strip() != ""
+    assert search_places.description.strip() != ""
 
 
 def test_get_area_returns_plain_dict(fake_db: Path) -> None:
@@ -212,6 +234,8 @@ def test_tool_outputs_are_plain_json(
         extra_rent={"studio": [2500, 3500]},
         dubizzle_neighborhood_id=97,
         propertyfinder_location_id=19,
+        metro_lat=25.244475,
+        metro_lon=55.298151,
     )
 
     area_out = get_area.invoke({"name": "Fake Alpha"})
@@ -237,6 +261,10 @@ def test_tool_outputs_are_plain_json(
     links_studio_out = build_listing_links.invoke(
         {"area": "Fake Alpha", "room_type": "studio", "max_rent_aed": 3500}
     )
+    places_all_out = search_places.invoke({"area": "Fake Alpha"})
+    places_split_out = search_places.invoke(
+        {"area": "Fake Alpha", "max_meal_aed": 20}
+    )
 
     # Round-tripping through json.dumps/loads proves no tuples, dates, or Decimals remain
     assert json.loads(json.dumps(area_out)) == area_out
@@ -244,6 +272,8 @@ def test_tool_outputs_are_plain_json(
     assert json.loads(json.dumps(compare_out)) == compare_out
     assert json.loads(json.dumps(links_shared_out)) == links_shared_out
     assert json.loads(json.dumps(links_studio_out)) == links_studio_out
+    assert json.loads(json.dumps(places_all_out)) == places_all_out
+    assert json.loads(json.dumps(places_split_out)) == places_split_out
 
 
 def test_calculate_runway_missing_deposit_uses_zero_and_warns(fake_db: Path) -> None:
@@ -761,3 +791,211 @@ def test_build_listing_links_unconfigured_room_type_warns_without_link(
     assert result["warnings"] == [
         "No listing site set up for room type 'partition' yet."
     ]
+
+
+def _extra_alpha_places() -> list[dict[str, object]]:
+    return [
+        {
+            "name": "Fake Dosa Corner",
+            "area": "Fake Alpha",
+            "kind": "cafe",
+            "typical_meal_aed": [5, 12],
+            "lat": 25.246422,
+            "lon": 55.306593,
+            "source": "FAKE FIXTURE, 2026-01-01",
+            "notes": "Cash only",
+        },
+        {
+            "name": "Fake Seafood Grill",
+            "area": "Fake Alpha",
+            "kind": "restaurant",
+            "typical_meal_aed": [25, 50],
+            "lat": 25.247118,
+            "lon": 55.303150,
+            "source": "FAKE FIXTURE, 2026-01-01",
+            "notes": "Fish priced by size",
+        },
+    ]
+
+
+def test_search_places_without_max_meal_sorts_by_low_price_and_separates_supermarkets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    metro_lat = 25.244475
+    metro_lon = 55.298151
+    _build_db_with_alpha_overrides(
+        tmp_path,
+        monkeypatch,
+        metro_lat=metro_lat,
+        metro_lon=metro_lon,
+        extra_places=_extra_alpha_places(),
+    )
+
+    result = search_places.invoke({"area": "Fake Alpha"})
+
+    assert result["area"] == "Fake Alpha"
+    assert result["nearest_metro"] == "Fake Station A"
+    assert result["safety_note"] == EXPECTED_SAFETY_NOTE
+    assert result["warnings"] == []
+    assert "budget_friendly" not in result
+    assert "treat_yourself" not in result
+
+    # Priced places sorted by low price: 5, 10, 25
+    assert [p["name"] for p in result["places"]] == [
+        "Fake Dosa Corner",
+        "Fake Biryani House",
+        "Fake Seafood Grill",
+    ]
+    # Unpriced supermarket stays in its own list even when max_meal_aed is None
+    assert [p["name"] for p in result["supermarkets"]] == ["Fake Mart"]
+
+    # Check fields and walking link order (2GIS first, Google Maps backup)
+    dosa = result["places"][0]
+    assert dosa["kind"] == "cafe"
+    assert dosa["typical_meal_aed"] == [5, 12]
+    assert dosa["notes"] == "Cash only"
+    assert dosa["source"] == "FAKE FIXTURE, 2026-01-01"
+    assert [link["label"] for link in dosa["links"]] == [
+        "Walk there (2GIS)",
+        "Open in Google Maps",
+    ]
+    assert dosa["links"][0]["url"] == twogis_walking_url(
+        metro_lat, metro_lon, 25.246422, 55.306593
+    )
+    assert dosa["links"][1]["url"] == google_maps_walking_url(
+        metro_lat, metro_lon, 25.246422, 55.306593
+    )
+
+
+def test_search_places_with_max_meal_splits_budget_friendly_and_treat_yourself(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _build_db_with_alpha_overrides(
+        tmp_path,
+        monkeypatch,
+        metro_lat=25.244475,
+        metro_lon=55.298151,
+        extra_places=_extra_alpha_places(),
+    )
+
+    # max_meal_aed=20: high <= 20 -> Dosa (12) and Biryani (20); > 20 -> Seafood (50)
+    result = search_places.invoke({"area": "Fake Alpha", "max_meal_aed": 20})
+
+    assert "places" not in result
+    assert [p["name"] for p in result["budget_friendly"]] == [
+        "Fake Dosa Corner",
+        "Fake Biryani House",
+    ]
+    assert [p["name"] for p in result["treat_yourself"]] == ["Fake Seafood Grill"]
+    assert [p["name"] for p in result["supermarkets"]] == ["Fake Mart"]
+    assert result["safety_note"] == EXPECTED_SAFETY_NOTE
+
+
+def test_search_places_filters_by_kind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _build_db_with_alpha_overrides(
+        tmp_path,
+        monkeypatch,
+        metro_lat=25.244475,
+        metro_lon=55.298151,
+        extra_places=_extra_alpha_places(),
+    )
+
+    restaurants = search_places.invoke({"area": "Fake Alpha", "kind": "restaurant"})
+    assert [p["name"] for p in restaurants["places"]] == [
+        "Fake Biryani House",
+        "Fake Seafood Grill",
+    ]
+    assert restaurants["supermarkets"] == []
+
+    supermarkets = search_places.invoke({"area": "Fake Alpha", "kind": "supermarket"})
+    assert supermarkets["places"] == []
+    assert [p["name"] for p in supermarkets["supermarkets"]] == ["Fake Mart"]
+
+    cafes = search_places.invoke({"area": "Fake Beta", "kind": "  CAFE  "})
+    assert [p["name"] for p in cafes["places"]] == ["Fake Karak Cafe"]
+
+
+def test_search_places_missing_metro_coords_omits_links_and_warns(
+    fake_db: Path,
+) -> None:
+    # Default fixture Fake Alpha has metro_lat=None, metro_lon=None
+    result = search_places.invoke({"area": "Fake Alpha"})
+
+    assert len(result["warnings"]) == 1
+    assert "metro" in result["warnings"][0].lower()
+    assert result["places"][0]["links"] == []
+    assert result["supermarkets"][0]["links"] == []
+    assert result["safety_note"] == EXPECTED_SAFETY_NOTE
+
+
+def test_search_places_errors_as_data(fake_db: Path) -> None:
+    unknown_area = search_places.invoke({"area": "Atlantis"})
+    assert "error" in unknown_area
+    assert unknown_area["available_areas"] == ["Fake Alpha", "Fake Beta"]
+
+    unknown_kind = search_places.invoke({"area": "Fake Alpha", "kind": "bar"})
+    assert "error" in unknown_kind
+    assert unknown_kind["available_kinds"] == ["cafe", "restaurant", "supermarket"]
+
+    for bad_max in (0, -15):
+        bad_meal = search_places.invoke(
+            {"area": "Fake Alpha", "max_meal_aed": bad_max}
+        )
+        assert "error" in bad_meal
+
+
+def test_search_places_routes_unpriced_non_supermarket_to_other_places(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _build_db_with_alpha_overrides(
+        tmp_path,
+        monkeypatch,
+        metro_lat=25.244475,
+        metro_lon=55.298151,
+    )
+
+    # Simulate a future unpriced non-supermarket kind (e.g. bus_stop)
+    fake_places = [
+        Place(
+            name="Fake Mart",
+            area="Fake Alpha",
+            kind="supermarket",
+            typical_meal_aed=None,
+            lat=25.245,
+            lon=55.300,
+            source="FAKE FIXTURE, 2026-01-01",
+        ),
+        Place.model_construct(
+            name="Fake Bus Stop",
+            area="Fake Alpha",
+            kind="bus_stop",
+            typical_meal_aed=None,
+            lat=25.246,
+            lon=55.301,
+            source="FAKE FIXTURE, 2026-01-01",
+            notes=None,
+        ),
+        Place(
+            name="Fake Biryani House",
+            area="Fake Alpha",
+            kind="restaurant",
+            typical_meal_aed=(10, 20),
+            lat=25.247,
+            lon=55.302,
+            source="FAKE FIXTURE, 2026-01-01",
+        ),
+    ]
+    monkeypatch.setattr(tools_module.db, "get_places_for_area", lambda _area: fake_places)
+
+    no_max = search_places.invoke({"area": "Fake Alpha"})
+    assert [p["name"] for p in no_max["places"]] == ["Fake Biryani House"]
+    assert [p["name"] for p in no_max["supermarkets"]] == ["Fake Mart"]
+    assert [p["name"] for p in no_max["other_places"]] == ["Fake Bus Stop"]
+
+    with_max = search_places.invoke({"area": "Fake Alpha", "max_meal_aed": 25})
+    assert [p["name"] for p in with_max["budget_friendly"]] == ["Fake Biryani House"]
+    assert with_max["treat_yourself"] == []
+    assert [p["name"] for p in with_max["supermarkets"]] == ["Fake Mart"]
+    assert [p["name"] for p in with_max["other_places"]] == ["Fake Bus Stop"]
