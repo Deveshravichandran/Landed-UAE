@@ -51,6 +51,20 @@ STUDIO_YEARLY_RENT_NOTE: str = (
 )
 
 
+def _find_area(
+    name: str,
+) -> tuple[Area, None] | tuple[None, dict[str, Any]]:
+    """Look up an area by name, returning (area, None) or (None, error_dict)."""
+    area_obj = db.get_area(name.strip())
+    if area_obj is None:
+        available_areas = [a.name for a in db.list_areas()]
+        return None, {
+            "error": f"Area '{name}' not found.",
+            "available_areas": available_areas,
+        }
+    return area_obj, None
+
+
 def _build_profile(
     savings_aed: int,
     months_wanted: int | None,
@@ -146,13 +160,9 @@ def get_area(name: str) -> dict[str, Any]:
         A plain JSON-ready dict with the area's details, or an error dict with
         'available_areas' if the area is not in the database.
     """
-    area_obj = db.get_area(name.strip())
-    if area_obj is None:
-        available_areas = [a.name for a in db.list_areas()]
-        return {
-            "error": f"Area '{name}' not found.",
-            "available_areas": available_areas,
-        }
+    area_obj, error = _find_area(name)
+    if error is not None:
+        return error
     return area_obj.model_dump(mode="json")
 
 
@@ -188,13 +198,9 @@ def calculate_runway(
         permit_checklist (for shared housing). Returns an error dict if the
         area, room_type, or inputs are invalid.
     """
-    area_obj = db.get_area(area.strip())
-    if area_obj is None:
-        available_areas = [a.name for a in db.list_areas()]
-        return {
-            "error": f"Area '{area}' not found.",
-            "available_areas": available_areas,
-        }
+    area_obj, error = _find_area(area)
+    if error is not None:
+        return error
 
     normalized_room_type = room_type.strip().lower()
     if normalized_room_type not in area_obj.rent_monthly:
@@ -354,13 +360,9 @@ def build_listing_links(
         'notes', and 'permit_checklist' (for shared housing). Returns an error
         dict if the area, room_type, or max_rent_aed is invalid.
     """
-    area_obj = db.get_area(area.strip())
-    if area_obj is None:
-        available_areas = [a.name for a in db.list_areas()]
-        return {
-            "error": f"Area '{area}' not found.",
-            "available_areas": available_areas,
-        }
+    area_obj, error = _find_area(area)
+    if error is not None:
+        return error
 
     normalized_room_type = room_type.strip().lower()
     if normalized_room_type not in area_obj.rent_monthly:

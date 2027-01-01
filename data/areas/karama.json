@@ -1,6 +1,8 @@
 {
   "name": "Karama",
   "nearest_metro": "ADCB",
+  "metro_lat": 25.244475,
+  "metro_lon": 55.298151,
   "rent_monthly": {
     "bed_space": [400, 1300],
     "partition": [1300, 2500],
@@ -28,6 +30,7 @@
     "Food budget benchmarks (home AED 500, mess AED 1,500, mix from AED 2,000, all out AED 2,500–3,000): Resident interviews, Karama (in person), checked 2026-12-27.",
     "grocery_level 'medium': Own knowledge, Karama, checked 2026-12-30 (supermarket chains like Lulu and Nesto cost the same across Dubai; corner shops cost more).",
     "commute_min (Internet City 40 min from 30–50 range, DIFC 15 min from 15–20 range) & nearest_metro 'ADCB': Own experience, Karama (metro from ADCB station), checked 2026-12-27.",
-    "Dubizzle and Property Finder search URLs, checked 2026-12-31"
+    "Dubizzle and Property Finder search URLs, checked 2026-12-31",
+    "2GIS walking route from ADCB metro, checked 2026-12-31"
   ]
 }

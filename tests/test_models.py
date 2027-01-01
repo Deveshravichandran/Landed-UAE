@@ -183,6 +183,28 @@ def test_area_listing_ids_optional_and_positive_only() -> None:
             Area(**_sample_area_data(propertyfinder_location_id=bad_id))
 
 
+def test_area_metro_coords_optional_paired_and_in_uae_bounds() -> None:
+    without_coords = Area(**_sample_area_data())
+    with_coords = Area(
+        **_sample_area_data(metro_lat=25.244475, metro_lon=55.298151)
+    )
+
+    assert without_coords.metro_lat is None
+    assert without_coords.metro_lon is None
+    assert with_coords.metro_lat == 25.244475
+    assert with_coords.metro_lon == 55.298151
+
+    # Setting only one coordinate is rejected
+    with pytest.raises(ValidationError):
+        Area(**_sample_area_data(metro_lat=25.244475))
+    with pytest.raises(ValidationError):
+        Area(**_sample_area_data(metro_lon=55.298151))
+
+    # Swapped lat/lon (out of UAE bounds) is rejected
+    with pytest.raises(ValidationError):
+        Area(**_sample_area_data(metro_lat=55.298151, metro_lon=25.244475))
+
+
 def test_eats_out_above_three_is_rejected() -> None:
     with pytest.raises(ValidationError):
         UserProfile(savings_aed=17000, eats_out_meals_per_day=4)

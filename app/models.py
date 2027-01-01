@@ -32,6 +32,8 @@ class Area(BaseModel):
 
     name: str
     nearest_metro: str
+    metro_lat: float | None = Field(default=None, ge=22, le=27)
+    metro_lon: float | None = Field(default=None, ge=51, le=57)
     rent_monthly: dict[RoomType, tuple[int, int]]
     deposit_aed: tuple[int, int] | None = None
     meal_cost: tuple[int, int]
@@ -72,6 +74,14 @@ class Area(BaseModel):
             if minutes < 0:
                 raise ValueError(f"Commute time to {hub} cannot be negative")
         return value
+
+    @model_validator(mode="after")
+    def check_metro_coords_pair(self) -> Self:
+        if (self.metro_lat is None) != (self.metro_lon is None):
+            raise ValueError(
+                "metro_lat and metro_lon must both be set or both be None"
+            )
+        return self
 
 
 class UserProfile(BaseModel):
